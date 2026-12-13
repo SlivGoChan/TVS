@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.13.1320"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.13.1723"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2907,6 +2907,16 @@ OFFLINE_JOB_TO_SERVICE = [
 ]
 
 
+def dim_color(fg, bg, k=0.4):
+    """Приглушённый цвет: fg, смешанный с фоном bg на долю k (для строк неактуальных вакансий)."""
+    try:
+        a = [int(fg[i:i + 2], 16) for i in (1, 3, 5)]
+        b = [int(bg[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#%02x%02x%02x" % tuple(round(x * (1 - k) + y * k) for x, y in zip(a, b))
+    except Exception:
+        return fg
+
+
 def is_active_vacancy(rec):
     # Фильтр: не закрытые, не пустые, кол-во > 0.
     k = extract_vacancy(rec)
@@ -2991,6 +3001,7 @@ class App:
 
         # настройки (сохраняются в конфиг)
         self.only_active = tk.BooleanVar(value=True)
+        self.show_inactive = tk.BooleanVar(value=False)      # неактуальные вакансии серым в конце списка
         self.topmost = tk.BooleanVar(value=False)
         self.theme_name = "Тёмная"
         # спец.фильтр: True — считать по спец-тарифу (ставка от администратора),
@@ -3245,6 +3256,7 @@ class App:
         _c0 = tuple(c[0] for c in VAC_BASE_COLS)
         self.tree_vac = ttk.Treeview(fr1, columns=_c0, show="headings", selectmode="browse", height=5)
         self.tree_vac.tag_configure("okey", foreground=self.t["okey"])
+        self.tree_vac.tag_configure("inactive", foreground=dim_color(self.t["muted"], self.t["field"]))
         for col, title, _f, width, mn, _w in VAC_BASE_COLS:
             self.tree_vac.heading(col, text=title)
             self.tree_vac.column(col, width=width, minwidth=mn, stretch=False)
@@ -3413,6 +3425,7 @@ class App:
                 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
                 self.only_active.set(bool(cfg.get("only_active", True)))
+                self.show_inactive.set(bool(cfg.get("show_inactive", False)))
                 self.topmost.set(bool(cfg.get("topmost", False)))
                 self.theme_name = cfg.get("theme", self.theme_name)
                 self.use_special.set(bool(cfg.get("use_special", False)))
@@ -3481,6 +3494,7 @@ class App:
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump({
                     "only_active": self.only_active.get(),
+                    "show_inactive": self.show_inactive.get(),
                     "topmost": self.topmost.get(),
                     "theme": self.theme_var.get(),
                     "use_special": self.use_special.get(),
@@ -4562,8 +4576,12 @@ class App:
         cb.bind("<<ComboboxSelected>>", self.on_theme_change)
         ttk.Checkbutton(left, text="Поверх всех окон", variable=self.topmost,
                         command=self.toggle_top).grid(row=1, column=0, sticky="w", pady=3)
-        ttk.Checkbutton(left, text="Только актуальные", variable=self.only_active,
-                        command=self.on_filter_change).grid(row=2, column=0, sticky="w", pady=3)
+        act_fr = ttk.Frame(left)
+        act_fr.grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Checkbutton(act_fr, text="Только актуальные", variable=self.only_active,
+                        command=self.on_filter_change).pack(anchor="w")
+        ttk.Checkbutton(act_fr, text="Показывать неактуальные серым\n(закрытые, с пустой актуальностью — внизу списка)",
+                        variable=self.show_inactive, command=self.on_filter_change).pack(anchor="w", pady=(4, 0))
         ttk.Checkbutton(left, text="Спец. тариф\n(ставка от администратора)",
                         variable=self.use_special,
                         command=self.on_special_change).grid(row=3, column=0, sticky="w", pady=3)
@@ -4730,6 +4748,7 @@ class App:
         self._save_config()
         try:
             self.tree_vac.tag_configure("okey", foreground=self.t["okey"])
+            self.tree_vac.tag_configure("inactive", foreground=dim_color(self.t["muted"], self.t["field"]))
             self.key_scroll.canvas.configure(bg=self.t["bg"])
             if getattr(self, "_set_win", None) is not None and self._set_win.winfo_exists():
                 self._set_win.configure(bg=self.t["bg"])
@@ -6474,6 +6493,7 @@ class App:
 
         vac_sheets = set(MODES[mode]["vacancies"])
         only = self.only_active.get()
+        show_gray = only and self.show_inactive.get()      # неактуальные показываем серым в конце
         okey_tab = self._okey_tab()
         scored = []  # (score, rec)
 
@@ -6514,7 +6534,8 @@ class App:
                 city = nn["city"]
                 if restrict and city != restrict:
                     continue
-                if only and not rec_active(rec):
+                gray = bool(only and not rec_active(rec))
+                if gray and not show_gray:
                     continue
                 addr, job = nn["addr"], nn["job"]
 
@@ -6577,7 +6598,7 @@ class App:
                 # слово в названии района
                 score += sum(8 for w in wuse if w in dtext)
 
-                scored.append((score, rec))
+                scored.append((score - 1000000 if gray else score, rec))      # серые — всегда ниже актуальных
             if scored:
                 break
 
@@ -6605,11 +6626,16 @@ class App:
 
         for i, rec in enumerate(self.vacancies):
             k = extract_vacancy(rec)
-            self.tree_vac.insert("", "end", iid=str(i), values=self._vac_row_values_rec(rec, k),
-                                 tags=(("okey",) if k.get("окей") else ()))
+            _tags = (("okey",) if k.get("окей") else ())
+            if show_gray and not rec_active(rec):
+                _tags = ("inactive",)
+            self.tree_vac.insert("", "end", iid=str(i), values=self._vac_row_values_rec(rec, k), tags=_tags)
 
         extra = "+" if len(self.vacancies) >= MAX_RESULTS else ""
         filt = " (актуальные)" if only else ""
+        if show_gray:
+            n_gray = sum(1 for r_ in self.vacancies if not rec_active(r_))
+            filt = f" (актуальные; серым — неактуальные: {n_gray})" if n_gray else " (актуальные)"
         fparts = []
         if job_f:
             fparts.append("должность")
