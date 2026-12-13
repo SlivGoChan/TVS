@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.13.2306"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.13.2321"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -4853,8 +4853,10 @@ class App:
             log(f"Карта: не загрузился kuper_map.py: {e}", exc=True)
             messagebox.showerror(
                 "Карта Купер",
-                "Не найден файл kuper_map.py рядом с программой.\n"
-                "Положите его рядом с sheets_search.py и соберите .exe заново.")
+                f"Не удалось загрузить модуль карты:\n{type(e).__name__}: {e}\n\n"
+                "Запуск из exe: запустите build_launcher.bat (он встроит карту в программу и соберёт "
+                "новый exe), затем замените exe.\n"
+                "Запуск из PyCharm: kuper_map.py должен лежать рядом с sheets_search.py.")
             return
         w = getattr(self, "_map_win", None)
         try:
