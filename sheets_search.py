@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.13.1048"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.13.1239"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3094,31 +3094,29 @@ class App:
         ttk.Label(brand, text=APP_NAME, style="Brand.TLabel").pack(side="left")
         # «Записи» — в верхней строке, отдельно от проектов (Онлайн, Оффлайн, Купер…)
         ttk.Radiobutton(brand, text="Записи", value="Записи", variable=self.tab_var,
-                        style="Mode.Toolbutton", command=self._on_tab_click).pack(side="left", padx=(14, 0))
+                        style="Mode.Toolbutton", command=self._on_tab_click).pack(side="left", padx=(18, 0))
         self.btn_log = ttk.Button(brand, text="Журнал", style="Small.TButton",
                                   command=self.open_log)
         self.btn_log.pack(side="right")
         self.btn_net = ttk.Button(brand, text="Сеть", style="Small.TButton",
                                   command=self.open_network)
-        self.btn_net.pack(side="right", padx=(0, 6))
+        self.btn_net.pack(side="right", padx=(0, 12))
         self.btn_settings = ttk.Button(brand, text="Настройки", style="Small.TButton",
                                        command=self.open_settings)
-        self.btn_settings.pack(side="right", padx=(0, 6))
-        self.btn_data = ttk.Button(brand, text="Данные", style="Small.TButton", command=self.open_data_state)
-        self.btn_data.pack(side="right", padx=(0, 6))
+        self.btn_settings.pack(side="right", padx=(0, 12))
         self.btn_map = ttk.Button(brand, text="Карта Купер", style="Small.TButton",
                                   command=self.open_map)
 
         # режимы + «Обновить»
         row1 = ttk.Frame(top)
-        row1.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        row1.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         row1.columnconfigure(1, weight=1)
         mode_fr = ttk.Frame(row1)
         mode_fr.grid(row=0, column=0, sticky="w")
         for m in ("Онлайн", "Оффлайн", "Купер", "Дом Лента", "Окей"):
             ttk.Radiobutton(mode_fr, text=m, value=m, variable=self.tab_var,
                             style="Mode.Toolbutton", command=self._on_tab_click).pack(
-                side="left", padx=(0, 4))
+                side="left", padx=(0, 10))
         # если режим поменяли из кода — кнопки вкладок следуют за ним
         self.mode.trace_add("write", lambda *_: (None if self._leads_view
                                                  else self.tab_var.set(self.mode.get())))
@@ -4550,6 +4548,11 @@ class App:
 
         left = ttk.Frame(tab_gen)
         left.grid(row=0, column=0, sticky="nw")
+        data_fr = ttk.LabelFrame(tab_gen, text=" Данные ", padding=12)
+        data_fr.grid(row=1, column=0, sticky="ew", pady=(14, 0))
+        ttk.Label(data_fr, text="Какие листы загрузились, а какие нет, и когда обновлялась база.",
+                  style="Muted.TLabel").pack(side="left")
+        ttk.Button(data_fr, text="Состояние данных…", command=self.open_data_state).pack(side="right", padx=(12, 0))
         theme_row = ttk.Frame(left)
         theme_row.grid(row=0, column=0, sticky="w", pady=(0, 8))
         ttk.Label(theme_row, text="Тема:").pack(side="left")
@@ -5253,9 +5256,9 @@ class App:
     def _render_banner(self):
         try:                                   # значок ⚠ на кнопке «Данные», если есть проблемные листы
             bad = any(v.get("state") != "ok" for v in SHEET_STATUS.values())
-            txt = "Данные ⚠" if bad else "Данные"
-            if self.btn_data.cget("text") != txt:
-                self.btn_data.config(text=txt)
+            txt = "Настройки ⚠" if bad else "Настройки"
+            if self.btn_settings.cget("text") != txt:
+                self.btn_settings.config(text=txt)
         except (tk.TclError, AttributeError):
             pass
         if self._loading:
