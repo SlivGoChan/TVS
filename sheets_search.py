@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.14.1356"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.14.1413"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -707,6 +707,65 @@ def clean_query(s, lower=True):
                else m.group(0), s)
     s = re.sub(r"\s+", " ", s).strip()
     return s.lower().replace("ё", "е") if lower else s
+
+
+_EN2RU = str.maketrans("qwertyuiop[]asdfghjkl;'zxcvbnm,.`", "йцукенгшщзхъфывапролджэячсмитьбюё")
+
+
+def swap_layout(text):
+    """Запрос набран в английской раскладке («ktybyf 5» вместо «ленина 5») -> по-русски.
+    Меняем только слова, где нет кириллицы и есть хотя бы 3 латинские буквы; иначе None."""
+    out, changed = [], False
+    for tok in (text or "").split():
+        letters = re.findall(r"[a-z]", tok.lower())
+        if len(letters) >= 3 and not re.search(r"[а-яё]", tok.lower()):
+            core = tok.lower()
+            tail = ""
+            while core and core[-1] in ".,;'":      # точка или запятая в конце — это знак, а не «ю»/«б»
+                tail = core[-1] + tail
+                core = core[:-1]
+            out.append(core.translate(_EN2RU) + tail)
+            changed = True
+        else:
+            out.append(tok)
+    return " ".join(out) if changed else None
+
+
+def _ratio(a, b, cut=0.7):
+    sm = difflib.SequenceMatcher(None, a, b)
+    if sm.real_quick_ratio() < cut or sm.quick_ratio() < cut:      # дешёвые проверки отсекают почти все слова
+        return 0.0
+    return sm.ratio()
+
+
+def fix_typos(words, vocab):
+    """Исправляет опечатки в словах запроса по словарю слов из базы (улицы, города, должности).
+    Берём только слова от 4 букв, которых в базе нет даже как начала слова; числа не трогаем.
+    -> (новые слова, [(было, стало)]) или (None, [])."""
+    out, changes = [], []
+    for w in words:
+        if len(w) < 4 or not re.fullmatch(r"[а-я]+", w) or w in vocab or any(v.startswith(w) for v in vocab):
+            out.append(w)
+            continue
+        best, best_r = None, 0.0
+        for v in vocab:
+            if abs(len(v) - len(w)) > 2 and len(v) < len(w) + 3:
+                continue
+            if not (v[0] == w[0] or v[1:3] == w[1:3]):
+                continue
+            if len(v) > len(w) + 2:                  # напечатали начало слова с опечаткой («ленен» -> «ленин…»)
+                r, cand = _ratio(w, v[:len(w)]), v[:len(w)]
+                r -= 0.04                            # полное слово предпочитаем обрезку
+            else:
+                r, cand = _ratio(w, v), v
+            if r > best_r:
+                best, best_r = cand, r
+        if best and best_r >= 0.78:
+            out.append(best)
+            changes.append((w, best))
+        else:
+            out.append(w)
+    return (out, changes) if changes else (None, [])
 
 
 def job_filter_match(job_f, job_n, names_n):
@@ -6591,6 +6650,60 @@ class App:
                 st = self.status.cget("text") or ""
                 self.set_status(f"По «{raw.strip()}» пусто — показано по «{q}» · {st}")
                 return
+        # умные догадки: раскладка и опечатки. Работают только при пустой выдаче и всегда говорят, что исправлено
+        try:
+            smart = self._smart_candidates(c)
+        except Exception:
+            log("ОШИБКА умного поиска", exc=True)
+            smart = []
+        for q, why in smart:
+            self._query_override = q
+            try:
+                self._search_vacancies_impl()
+            finally:
+                self._query_override = None
+            if self.vacancies:
+                st = self.status.cget("text") or ""
+                self.set_status(f"По «{raw.strip()}» пусто — {why}, показано по «{q}» · {st}")
+                return
+        if cands or smart:                  # ничего не помогло: возвращаем обычную пустую выдачу и подсказки
+            self._query_override = None
+            self._search_vacancies_impl()
+
+    def _search_vocab(self):
+        """Слова из адресов, городов и должностей текущего режима — для исправления опечаток."""
+        mode = self._mode()
+        sig = (mode, self._data_sig)
+        if getattr(self, "_vocab_sig", None) != sig:
+            vac_sheets = set(MODES[mode]["vacancies"]) if mode in MODES else set()
+            vocab = set()
+            for rec in self.records:
+                if (rec["book"], rec["gid"]) not in vac_sheets:
+                    continue
+                nn = _ev_entry(rec)[2]
+                for part in (nn["addr"], nn["city"], nn["job"]):
+                    vocab.update(re.findall(r"[а-я]{4,}", part))
+            self._vocab, self._vocab_sig = vocab, sig
+        return self._vocab
+
+    def _smart_candidates(self, c):
+        """Варианты запроса для пустой выдачи: [(запрос, пояснение)]."""
+        out, seen = [], {c}
+        sw = swap_layout(c)
+        vocab = self._search_vocab()
+        if sw and sw not in seen:
+            out.append((sw, "похоже на английскую раскладку"))
+            seen.add(sw)
+        for src, tail in ((c, ""), (sw or "", " + раскладка")):
+            if not src:
+                continue
+            fixed, ch = fix_typos(src.split(), vocab)
+            if fixed:
+                q = " ".join(fixed)
+                if q not in seen:
+                    out.append((q, "поправил опечатки (" + ", ".join(f"{a}→{b}" for a, b in ch) + ")" + tail))
+                    seen.add(q)
+        return out
 
     def search_vacancies(self):
         t0 = time.perf_counter()
