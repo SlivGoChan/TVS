@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.14.1348"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.14.1356"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -5126,13 +5126,77 @@ class App:
             pass
 
     def pick_inactive_color(self, swatch=None):
-        from tkinter import colorchooser
-        cur = self._inactive_base() or self.t["muted"]
-        rgb, hexv = colorchooser.askcolor(color=cur, parent=self._set_win, title="Цвет неактуальных вакансий")
-        if not hexv:
-            return
-        self.inactive_color.set(hexv)
-        self._after_inactive_color(swatch)
+        """Своё окно выбора цвета: палитра + ввод #rrggbb. Стандартное окно Windows в exe недоступно
+        и могло открываться за окном настроек, когда включено «Поверх всех окон»."""
+        try:
+            parent = getattr(self, "_set_win", None) or self.root
+            t = self.t
+            cur = self._inactive_base() or t["muted"]
+            dlg = tk.Toplevel(parent)
+            dlg.title("Цвет неактуальных вакансий")
+            dlg.configure(bg=t["bg"])
+            dlg.transient(parent)
+            dlg.resizable(False, False)
+            try:
+                dlg.attributes("-topmost", True)
+            except Exception:
+                pass
+            try:
+                dlg.geometry(f"+{parent.winfo_rootx() + 60}+{parent.winfo_rooty() + 80}")
+            except Exception:
+                pass
+            body = ttk.Frame(dlg, padding=14)
+            body.pack(fill="both", expand=True)
+            var = tk.StringVar(value=cur)
+            prev = tk.Label(body, text="  Пример: неактуальная вакансия  ", bg=t["field"], fg=cur, padx=8, pady=8)
+            prev.grid(row=0, column=0, columnspan=8, sticky="ew", pady=(0, 10))
+            err = ttk.Label(body, text="", style="Muted.TLabel")
+
+            def show(c):
+                var.set(c)
+                try:
+                    prev.configure(fg=c)
+                    err.configure(text="")
+                except Exception:
+                    pass
+            palette = ["#4f5565", "#6b7280", "#8a91a4", "#9ca3af", "#b0b6c3", "#c9cdd6", "#7c6f64", "#8b7355",
+                       "#a67c52", "#7a8b6f", "#6f8f8f", "#6f7fa0", "#8f7fa8", "#a67f8f", "#b05a5a", "#c08a3e"]
+            for i, c in enumerate(palette):
+                tk.Button(body, bg=c, activebackground=c, width=4, height=1, relief="flat", bd=0,
+                          command=lambda c=c: show(c)).grid(row=1 + i // 8, column=i % 8, padx=2, pady=2)
+            row = ttk.Frame(body)
+            row.grid(row=3, column=0, columnspan=8, sticky="ew", pady=(10, 0))
+            ttk.Label(row, text="Свой цвет (#rrggbb):").pack(side="left")
+            ent = ttk.Entry(row, textvariable=var, width=10)
+            ent.pack(side="left", padx=(8, 0))
+            err.grid(row=4, column=0, columnspan=8, sticky="w", pady=(4, 0))
+
+            def apply_typed(_e=None):
+                c = var.get().strip()
+                c = c if c.startswith("#") else "#" + c
+                if re.match(r"^#[0-9a-fA-F]{6}$", c):
+                    show(c)
+                    return c
+                err.configure(text="Цвет вводится как #rrggbb, например #8a91a4")
+                return None
+
+            def ok():
+                c = apply_typed()
+                if c:
+                    self.inactive_color.set(c)
+                    self._after_inactive_color(swatch)
+                    dlg.destroy()
+            ent.bind("<Return>", lambda e: ok())
+            btns = ttk.Frame(body)
+            btns.grid(row=5, column=0, columnspan=8, sticky="e", pady=(12, 0))
+            ttk.Button(btns, text="Отмена", command=dlg.destroy).pack(side="right")
+            ttk.Button(btns, text="Готово", style="Accent.TButton", command=ok).pack(side="right", padx=(0, 8))
+            dlg.bind("<Escape>", lambda e: dlg.destroy())
+            ent.bind("<KeyRelease>", lambda e: apply_typed() if len(var.get().strip()) in (6, 7) else None)
+            dlg.focus_force()
+        except Exception:
+            log("Не удалось открыть выбор цвета", exc=True)
+            messagebox.showerror("Цвет", "Не удалось открыть выбор цвета, подробности в журнале.", parent=self.root)
 
     def reset_inactive_color(self, swatch=None):
         self.inactive_color.set("")
