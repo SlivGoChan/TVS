@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.15.1111"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.15.1700"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2380,6 +2380,30 @@ def geocode_district(address, city):
         return None          # геокодеры не ответили — не запоминаем «не найдено»
     log(f"[районы] «{address[:70]}»: район не найден (запросы: {variants})")
     return {"d": "", "s": "", "t": int(time.time()), "v": GEO_VER, "loc": (hit or {}).get("loc", "")}
+
+
+_NODIV_CACHE = (-1, frozenset())
+
+
+def cities_without_districts():
+    """Города, где геокодер адреса находит, но ни у одного не нашлось района: в картах (OpenStreetMap)
+    у таких городов нет деления на районы (например, Майкоп). Нужно от 3 найденных адресов без района."""
+    global _NODIV_CACHE
+    if _NODIV_CACHE[0] == len(_DISTRICTS):
+        return _NODIV_CACHE[1]
+    st = {}
+    for k, res in _DISTRICTS.items():
+        if not isinstance(res, dict):
+            continue
+        c = k.split("|", 1)[0]
+        a = st.setdefault(c, [0, 0])           # [адрес найден, а района нет; район есть]
+        if res.get("d") or res.get("s"):
+            a[1] += 1
+        elif res.get("loc"):
+            a[0] += 1
+    out = frozenset(c for c, (nf, ok) in st.items() if ok == 0 and nf >= 3 and not is_region_name(c))
+    _NODIV_CACHE = (len(_DISTRICTS), out)
+    return out
 
 
 def district_display(res):
@@ -5385,7 +5409,7 @@ class App:
             except Exception:
                 messagebox.showinfo("Журнал", f"Файл журнала: {LOG_FILE}", parent=w)
 
-        ttk.Button(bar, text="Проверка ставок", style="Accent.TButton",
+        ttk.Button(bar, text="Где нет ставки (по адресам)", style="Accent.TButton",
                    command=self.audit_rates).pack(side="left")
         ttk.Button(bar, text="Сводка по базе", command=self.open_summary).pack(side="left", padx=8)
         ttk.Button(bar, text="Диагностика сети", command=run_diag).pack(side="left")
@@ -5828,7 +5852,13 @@ class App:
     def _district_label(self, k):
         res = self._district_of(k)
         if res is not None:
-            return district_display(res) or "не определён"
+            shown = district_display(res)
+            if shown:
+                return shown
+            it = self._geo_item(k)
+            if it and it[0].split("|", 1)[0] in cities_without_districts():
+                return "в городе нет деления на районы"
+            return "не определён"
         return "определяю…" if self._geo_busy else "—"
 
     def _geo_enqueue(self, items, front=False):
@@ -5905,9 +5935,17 @@ class App:
             elif left:
                 txt = f"Районы: {total - left}/{total}"
             else:
-                miss = sum(1 for k in getattr(self, "_geo_keys", ())
-                           if not district_display(_DISTRICTS.get(k)))
-                txt = f"Районы: {total - miss}/{total}" + (f" · не найдено {miss}" if miss else " ✓")
+                nodiv_c = cities_without_districts()
+                miss = nodiv = 0
+                for k in getattr(self, "_geo_keys", ()):
+                    if district_display(_DISTRICTS.get(k)):
+                        continue
+                    if k.split("|", 1)[0] in nodiv_c:
+                        nodiv += 1               # городу районы не положены — это не «не найдено»
+                    else:
+                        miss += 1
+                txt = (f"Районы: {total - miss - nodiv}/{total - nodiv}" + (f" · не найдено {miss}" if miss else " ✓")
+                       + (f" · без районов (города без деления): {nodiv}" if nodiv else ""))
             self.lbl_geo.configure(text=txt)
         except Exception:
             pass
@@ -6018,7 +6056,9 @@ class App:
         if names and unknown:
             vals.append("(не определён)")
         if not names:
-            vals.append("(определяю…)" if self._geo_busy else "(районы не определились)")
+            vals.append("(определяю…)" if self._geo_busy else
+                        ("(в городе нет деления на районы)" if city in cities_without_districts()
+                         else "(районы не определились)"))
         self.cb_dist.configure(values=vals)
 
 
@@ -8578,8 +8618,9 @@ class App:
         groups = {}
         for r in results:
             key = (r["city"], r["job"], r["svc"], r["chts"], r["tip"], r["rate"], r["note"])
-            g = groups.setdefault(key, {"r": r, "tks": []})
+            g = groups.setdefault(key, {"r": r, "tks": [], "addrs": []})
             g["tks"].append(str(r["tk"]).strip())
+            g["addrs"].append((str(r["tk"]).strip(), (r.get("addr") or "").strip()))
         miss, partial, multi, ok = [], [], [], 0
         for g in groups.values():
             r = g["r"]
@@ -8595,7 +8636,21 @@ class App:
         cnt = lambda lst: sum(len(g["tks"]) for g in lst)
         order = lambda g: (g["r"]["city"], g["r"]["job"], g["r"]["svc"])
 
-        def line(g):
+        def addr_lines(g, limit=12):
+            # по каким адресам нет ставки: ТК и полный адрес каждой вакансии (повторы убираем)
+            seen, out = set(), []
+            for tk, ad in g["addrs"]:
+                if (tk, ad) in seen:
+                    continue
+                seen.add((tk, ad))
+                out.append(f"        — {('ТК ' + tk + ' · ') if tk else ''}{ad or 'адрес не указан'}")
+            extra = len(out) - limit
+            out = out[:limit]
+            if extra > 0:
+                out.append(f"        … и ещё {extra} (полный список — в файле CSV)")
+            return out
+
+        def line(g, show_addr=False):
             r = g["r"]
             tks = ", ".join(t for t in g["tks"][:6] if t) + (" …" if len(g["tks"]) > 6 else "")
             head = f"{r['city']} · {r['job'] or '—'}"
@@ -8603,9 +8658,14 @@ class App:
                 head += f" · {r['svc']}"
             head += f" · ЧТС {r['chts'] or '—'} · {r['tip'] or '—'}"
             tail = f"  [ТК {tks}, вакансий: {len(g['tks'])}]"
-            why = f"\n      причина: {r['note']}" if r["note"] else ""
+            note = r["note"]
+            if not note and not r["rate"]:
+                note = ("в таблицах тарифов нет подходящей строки для этого города, типа ТК, услуги "
+                        "и уровня ЧТС")
+            why = f"\n      причина: {note}" if note else ""
             val = f"\n      ставка: {r['rate']}" if r["rate"] else ""
-            return "  • " + head + tail + val + why
+            where = ("\n      адреса:\n" + "\n".join(addr_lines(g))) if show_addr else ""
+            return "  • " + head + tail + val + why + where
 
         out = [f"ПРОВЕРКА СТАВОК · вкладка «{mode}» · вакансий проверено: {len(results)}",
                f"со ставкой: {ok}   |   БЕЗ СТАВКИ: {cnt(miss)}   |   неполная (нет РТЗ): {cnt(partial)}"
@@ -8616,7 +8676,7 @@ class App:
             if not lst:
                 out.append("  — нет —")
             for g in sorted(lst, key=order)[:400]:
-                out.append(line(g))
+                out.append(line(g, show_addr=(title != "НЕСКОЛЬКО СТАВОК (проверьте, какая нужна)")))
             out.append("")
         text_report = "\n".join(out)
         return {"text": text_report, "ok": ok, "miss": miss, "partial": partial,
@@ -8632,12 +8692,14 @@ class App:
             with open(path, "w", encoding="utf-8-sig", newline="") as f:
                 wr = csv.writer(f, delimiter=";")
                 wr.writerow(["Статус", "Город", "Должность", "Услуга", "ЧТС", "Тип ТК", "Ставка",
-                             "Причина", "Вакансий", "ТК"])
+                             "Причина", "Вакансий", "ТК", "Адреса"])
                 for st, lst in (("нет ставки", miss), ("нет РТЗ", partial), ("несколько ставок", multi)):
                     for g in sorted(lst, key=order):
                         r = g["r"]
                         wr.writerow([st, r["city"], r["job"], r["svc"], r["chts"], r["tip"], r["rate"],
-                                     r["note"], len(g["tks"]), ", ".join(t for t in g["tks"] if t)])
+                                     r["note"], len(g["tks"]), ", ".join(t for t in g["tks"] if t),
+                                     " | ".join(dict.fromkeys(f"{tk}: {ad}" if tk else ad
+                                                              for tk, ad in g["addrs"]))])
         except Exception:
             log("Проверка ставок: не удалось сохранить CSV", exc=True)
             path = ""
