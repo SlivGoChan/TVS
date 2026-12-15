@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.14.1413"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.15.1111"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -1151,6 +1151,9 @@ def _update_sheet_status(all_sheets, sec_map, titles, fail_why, book_fail, found
         log("Не удалось сохранить состояние данных", exc=True)
 
 
+_SHEET_RECORDS = {}      # (книга, gid) -> (отпечаток данных листа, записи): неизменившиеся листы не пересобираются
+
+
 def load_all(service, progress=None, errors=None, previous=None):
     # Параллельная загрузка листов. Упавшие листы перезапрашиваются (до 3 попыток), а если
     # лист так и не загрузился — берём его из прошлой загрузки, а не теряем всю базу.
@@ -1314,12 +1317,21 @@ def load_all(service, progress=None, errors=None, previous=None):
     except Exception:
         log("ОШИБКА учёта состояния данных", exc=True)
     records = []
+    reused = 0
     for key in sorted(results):
         entry = results[key]
         if entry[0] == "__stale__":
             records.extend(entry[1])
             continue
         book_name, book_id, props, rows = entry
+        sheet_key = (book_name, props["sheetId"])
+        sheet_sig = hashlib.md5(repr(rows).encode("utf-8", "replace")).hexdigest()
+        prev_sheet = _SHEET_RECORDS.get(sheet_key)
+        if prev_sheet and prev_sheet[0] == sheet_sig:        # лист не менялся — берём прошлые записи как есть
+            records.extend(prev_sheet[1])
+            reused += 1
+            continue
+        first_new = len(records)
         header = rows[0] if rows else []
         for idx, row in enumerate(rows):
             cells = [str(c) for c in row]
@@ -1337,11 +1349,13 @@ def load_all(service, progress=None, errors=None, previous=None):
                 "text": text,
                 "search": norm(text),
             })
+        _SHEET_RECORDS[sheet_key] = (sheet_sig, records[first_new:])
     try:
         annotate_cooper(records)
     except Exception:
         log("ОШИБКА разметки Купера", exc=True)
-    log(f"load_all итог: {len(records)} записей за {time.monotonic() - t_all:.1f} с"
+    log(f"load_all итог: {len(records)} записей за {time.monotonic() - t_all:.1f} с, "
+        f"листов без изменений (не пересобирал): {reused}"
         + (f", не обновились: {errors}" if errors else ""))
     return records
 
@@ -1902,15 +1916,25 @@ def build_summary(records, diff=None, audit=None):
     return "\n".join(lines)
 
 
+_CACHE_SIG = None
+
+
 def save_cache(records):
     # Пишем в фоне после удачной загрузки; "search" не храним — пересчитаем при чтении.
+    # Если база не изменилась с прошлого сохранения — файл не трогаем.
+    global _CACHE_SIG
     try:
+        sig = hash(tuple((r["gid"], r["row"], r["text"]) for r in records))
+        if sig == _CACHE_SIG and os.path.exists(CACHE_FILE):
+            return
         slim = [{k: v for k, v in r.items() if k != "search"} for r in records]
+        data = json.dumps({"v": CACHE_VERSION, "saved": time.time(), "records": slim},
+                          ensure_ascii=False)               # json.dumps быстрее потокового json.dump
         tmp = CACHE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"v": CACHE_VERSION, "saved": time.time(), "records": slim},
-                      f, ensure_ascii=False)
+            f.write(data)
         os.replace(tmp, CACHE_FILE)
+        _CACHE_SIG = sig
     except Exception:
         log("Не удалось сохранить кэш", exc=True)
 
@@ -2847,6 +2871,21 @@ def annotate_cooper(records):
             f"роль={r['coop_role']!r} тип={r['coop_type']!r} | {r['text'][:100]}")
 
 
+_HDR_NORM = {}
+
+
+def _hdr_norm(hdr):
+    """Нормализованная шапка листа. У всех строк листа шапка — один и тот же список, считаем её раз
+    (раньше каждая строка заново нормализовала все заголовки на каждый поиск колонки)."""
+    e = _HDR_NORM.get(id(hdr))
+    if e is None or e[0] is not hdr:
+        if len(_HDR_NORM) > 300:
+            _HDR_NORM.clear()
+        e = (hdr, [norm(str(h)) for h in hdr])
+        _HDR_NORM[id(hdr)] = e
+    return e[1]
+
+
 def _extract_vacancy_raw(rec):
     # Ключевые поля из листа потребности.
     sheet = rec["sheet"].lower()
@@ -2855,19 +2894,18 @@ def _extract_vacancy_raw(rec):
     def by(i):
         return cells[i].strip() if i < len(cells) and cells[i].strip() else ""
 
-    hdr = rec.get("header") or []
+    hdr_n = _hdr_norm(rec.get("header") or [])
 
     def hdr_idx(*words):
         # номер колонки по слову в шапке (устойчиво к сдвигу колонок)
-        for i, h in enumerate(hdr):
-            hn = norm(str(h))
+        for i, hn in enumerate(hdr_n):
             if any(w in hn for w in words):
                 return i
         return None
 
     def hdr_exact(*names):
-        for i, h in enumerate(hdr):
-            if norm(str(h)).strip() in names:
+        for i, hn in enumerate(hdr_n):
+            if hn.strip() in names:
                 return i
         return None
 
@@ -5717,7 +5755,7 @@ class App:
         city_f = norm(self.f_city.get()).strip()
         words = self._query_words()
         self.rates = []
-        for r in self.records:
+        for r in self._sheet_rows(rate_sheets):
             if (r["book"], r["gid"]) not in rate_sheets:
                 continue
             city, role = r.get("coop_city"), r.get("coop_role")
@@ -6254,7 +6292,7 @@ class App:
         if not u or u == norm_svc(UNIVERSAL_TARIFF_SERVICE):
             return False
         fill = ""
-        for r in self.records:
+        for r in self._sheet_rows(rate_sheets):
             if (r["book"], r["gid"]) not in rate_sheets or rate_kind(r) not in (
                     "цены оффлайн", "таблица1"):
                 continue
@@ -6271,7 +6309,7 @@ class App:
     def _kind_has_service(self, kind, city_vars, usl, rate_sheets):
         # есть ли в таблице этого вида строка с такой услугой для нашего города
         fill, usl_n = "", norm(usl)
-        for r in self.records:
+        for r in self._sheet_rows(rate_sheets):
             if (r["book"], r["gid"]) not in rate_sheets or rate_kind(r) != kind:
                 continue
             c = r["cells"]
@@ -6287,7 +6325,7 @@ class App:
     def _rtz_lookup(self, city_vars, tip_n, rate_sheets):
         # Лист РТЗ: город | тип ТК | ставка (0,28) | ... -> (строка, "0,28")
         fill = ""
-        for r in self.records:
+        for r in self._sheet_rows(rate_sheets):
             if (r["book"], r["gid"]) not in rate_sheets or rate_kind(r) != "ртз":
                 continue
             c = r["cells"]
@@ -7159,7 +7197,7 @@ class App:
         query = (usl or vid or "").strip()
         rows = []
         fill, lvcols, hourcol, citycol = {}, {}, {}, {}
-        for r in self.records:
+        for r in self._sheet_rows(rate_sheets):
             key = (r["book"], r["gid"])
             if key not in rate_sheets:
                 continue
@@ -7647,6 +7685,20 @@ class App:
             return
         self._calc_vac(self.vacancies[idx])
 
+    def _sheet_rows(self, sheets):
+        """Строки только нужных листов. Отбираются один раз на загрузку базы: раньше каждый расчёт ставки
+        перебирал вообще всю базу (десятки тысяч строк) ради нескольких сотен строк тарифов."""
+        c = getattr(self, "_sr_cache", None)
+        if c is None or c[0] is not self.records:
+            c = (self.records, {})
+            self._sr_cache = c
+        key = frozenset(sheets)
+        lst = c[1].get(key)
+        if lst is None:
+            lst = [r for r in self.records if (r["book"], r["gid"]) in key]
+            c[1][key] = lst
+        return lst
+
     def _rate_records(self, mode):
         # строки тарифов режима — отбираются один раз на загрузку, а не при каждом выборе вакансии
         c = getattr(self, "_rr_cache", None)
@@ -8051,7 +8103,7 @@ class App:
             vac_usl_k = eff_usl
             lvl_k = lvl if lvl >= 1 else 1        # ЧТС пусто -> 1 уровень
             found, fill_c = [], ""
-            for r in self.records:
+            for r in self._sheet_rows(rate_sheets):
                 if (r["book"], r["gid"]) not in rate_sheets or rate_kind(r) != "окей":
                     continue
                 if r["row"] == 1:
