@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.16.1313"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.17.1359"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -754,7 +754,7 @@ def _ratio(a, b, cut=0.7):
     return sm.ratio()
 
 
-def fix_typos(words, vocab):
+def fix_query_typos(words, vocab):
     """Исправляет опечатки в словах запроса по словарю слов из базы (улицы, города, должности).
     Берём только слова от 4 букв, которых в базе нет даже как начала слова; числа не трогаем.
     -> (новые слова, [(было, стало)]) или (None, [])."""
@@ -3339,13 +3339,29 @@ class App:
 
         # поиск
         self.query = tk.StringVar()
+        self.query_tk = tk.StringVar()              # номер ТК: отдельное маленькое поле слева
         sf = self.search_fr = ttk.Frame(top)
         sf.grid(row=2, column=0, sticky="ew", pady=(6, 0))
-        sf.columnconfigure(0, weight=1)
+        sf.columnconfigure(1, weight=1)
+        self.entry_tk = ttk.Entry(sf, textvariable=self.query_tk, font="AppSearch", width=6, justify="center")
+        self.entry_tk.grid(row=0, column=0, sticky="ns", ipady=5, padx=(0, 6))
         self.entry = ttk.Entry(sf, textvariable=self.query, font="AppSearch")
-        self.entry.grid(row=0, column=0, sticky="ew", ipady=5)
+        self.entry.grid(row=0, column=1, sticky="ew", ipady=5)
         ttk.Button(sf, text="\u2715", width=3, style="Small.TButton",
-                   command=self._clear_query).grid(row=0, column=1, padx=(6, 0))
+                   command=self._clear_query).grid(row=0, column=2, padx=(6, 0))
+        hint_tk = ttk.Label(sf, text="ТК", style="Hint.TLabel", cursor="xterm")
+        hint_tk.bind("<Button-1>", lambda e: self.entry_tk.focus_set())
+
+        def _hint_tk(*_):
+            if self.query_tk.get():
+                hint_tk.place_forget()
+            else:
+                hint_tk.place(in_=self.entry_tk, relx=0.5, rely=0.5, anchor="center")
+        self.query_tk.trace_add("write", _hint_tk)
+        _hint_tk()
+        self.entry_tk.bind("<KeyRelease>", self.on_key)
+        self.entry_tk.bind("<Escape>", lambda e: self.query_tk.set("") or self.search_vacancies())
+        self.entry_tk.bind("<Return>", lambda e: self.search_vacancies())
         hint = ttk.Label(sf, text="Адрес, город или ссылка Авито — напр.: Красноярск 9 Мая", style="Hint.TLabel",
                          cursor="xterm")
         hint.bind("<Button-1>", lambda e: self.entry.focus_set())
@@ -3771,6 +3787,7 @@ class App:
 
     def _clear_query(self):
         self.query.set("")
+        self.query_tk.set("")
         self.search_vacancies()
         self.entry.focus_set()
 
@@ -6503,6 +6520,7 @@ class App:
         self.f_age.set("")
         self.f_dist.set("")
         self.query.set("")
+        self.query_tk.set("")
         if self._mode() != "Купер":
             self.vacancies = []
             self.rates = []
@@ -6731,6 +6749,8 @@ class App:
         raw = self.query.get() or ""
         if not raw.strip() or AVITO_URL_RE.search(raw):
             return
+        if re.sub(r"\D", "", self.query_tk.get() or ""):
+            return                                # задан номер ТК — «похожие» запросы тут не нужны
         c = clean_query(raw)
         base = c.split()
         cands = []
@@ -6796,7 +6816,7 @@ class App:
         for src, tail in ((c, ""), (sw or "", " + раскладка")):
             if not src:
                 continue
-            fixed, ch = fix_typos(src.split(), vocab)
+            fixed, ch = fix_query_typos(src.split(), vocab)
             if fixed:
                 q = " ".join(fixed)
                 if q not in seen:
@@ -6829,6 +6849,11 @@ class App:
             if AVITO_URL_RE.search(self.query.get() or ""):
                 return
             words = self._query_words()
+            tk_d = re.sub(r"\D", "", self.query_tk.get() or "")
+            if tk_d:
+                self.set_status(f"ТК {tk_d}: вакансий не найдено. Проверьте номер и фильтры "
+                                "(«Только актуальные», «Возраст», вкладка Онлайн/Оффлайн)")
+                return
             job_f = norm(self.f_job.get()).strip()
             if job_f.startswith("—"):
                 job_f = ""
@@ -6907,6 +6932,7 @@ class App:
         self.tree_vac.delete(*self.tree_vac.get_children())
         self.vacancies = []
         words = self._query_words()
+        tk_digits = re.sub(r"\D", "", self.query_tk.get() or "")      # номер ТК из поля слева
         if self.f_job.get().startswith("—"):      # выбрали разделитель списка — сбрасываем
             self.f_job.set("")
         job_f = norm(self.f_job.get()).strip()
@@ -6940,7 +6966,7 @@ class App:
         _ds = norm(self.f_dist.get() or "").strip()
         dist_typed = bool(_ds) and not _ds.startswith("(")
         if (not words and not job_f and not city_f and not svc_f and not age_on and not dist_typed
-                and not self._okey_tab()):
+                and not tk_digits and not self._okey_tab()):
             self._update_job_choices(set(), False)
             self.set_status("Введите улицу, город или выберите должность")
             return
@@ -6965,6 +6991,13 @@ class App:
                 dist_on, dist_none = bool(dist_city), True
             elif not dsel.startswith("("):
                 dist_on, dist_pat = True, dsel
+        tk_exact_mode = False
+        if tk_digits:                             # есть ли ТК ровно с таким номером в этом режиме
+            for rec_ in self.records:
+                if ((rec_["book"], rec_["gid"]) in vac_sheets
+                        and re.sub(r"\D", "", str(_ev_entry(rec_)[1].get("тк", ""))) == tk_digits):
+                    tk_exact_mode = True
+                    break
         scored = []
         # сначала строгий поиск (слова с начала слов в адресе/городе/должности/услуге/ТК),
         # и только если ничего нет — мягкий (часть слова), чтобы «ул» не находилось в «бул.»
@@ -6985,6 +7018,15 @@ class App:
                 _r, k, nn = _ev_entry(rec)
                 if okey_tab and not k.get("окей"):
                     continue
+                tk_exact = False
+                if tk_digits:                     # поле «ТК»: если такой ТК есть — только он; иначе номера, начинающиеся с цифр
+                    tkn = re.sub(r"\D", "", str(k.get("тк", "")))
+                    if tk_exact_mode:
+                        if tkn != tk_digits:
+                            continue
+                    elif not tkn.startswith(tk_digits):
+                        continue
+                    tk_exact = tkn == tk_digits
                 city = nn["city"]
                 if restrict and city != restrict:
                     continue
@@ -7052,7 +7094,7 @@ class App:
                 # слово в названии района
                 score += sum(8 for w in wuse if w in dtext)
 
-                scored.append((score - 1000000 if gray else score, rec))      # серые — всегда ниже актуальных
+                scored.append((score - 1000000 if gray else score + (2000000 if tk_exact else 0), rec))      # серые — всегда ниже актуальных
             if scored:
                 break
 
