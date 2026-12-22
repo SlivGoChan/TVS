@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.0251"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.0253"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2274,7 +2274,7 @@ def _clean_geo_address(address, city):
     return a
 
 
-GEO_VER = 4                      # новая цепочка провайдеров: старые отрицательные результаты перепроверяются
+GEO_VER = 2                      # версия алгоритма: старые «не найдено» перепроверяются
 GEO_RETRY_SEC = 14 * 24 * 3600   # «не найдено» перепроверяем раз в 2 недели
 _geo_last = [0.0]
 _geo_lock_net = threading.Lock()
@@ -2451,226 +2451,67 @@ def _geo_photon_reverse(lat, lon):
     return {"d": pr.get("district") or "", "s": pr.get("locality") or "", "loc": pr.get("city") or ""}
 
 
-def _geo_yandex_parse(payload):
-    """Нормализует ответ Yandex Geocoder в список кандидатов район/координаты."""
-    out = []
-    members = (((payload or {}).get("response") or {}).get("GeoObjectCollection") or {}).get("featureMember") or []
-    for member in members:
-        obj = (member or {}).get("GeoObject") or {}
-        meta = ((obj.get("metaDataProperty") or {}).get("GeocoderMetaData") or {})
-        addr = meta.get("Address") or {}
-        comps = addr.get("Components") or []
-        district = locality = ""
-        for comp in comps:
-            kind, name = comp.get("kind"), (comp.get("name") or "").strip()
-            if kind == "district" and name and not district:
-                district = name
-            elif kind == "locality" and name and not locality:
-                locality = name
-        pos = ((obj.get("Point") or {}).get("pos") or "").split()
-        lon = lat = None
-        if len(pos) >= 2:
-            try: lon, lat = float(pos[0]), float(pos[1])
-            except (TypeError, ValueError): pass
-        out.append({"d": district, "s": "", "loc": locality,
-                    "disp": addr.get("formatted") or obj.get("name") or "",
-                    "lat": lat, "lon": lon})
-    return out
-
-
-def _geo_yandex_all(q, api_key):
-    if not api_key:
-        return []
-    r = requests.get("https://geocode-maps.yandex.ru/v1/",
-                     params={"apikey": api_key, "geocode": q, "lang": "ru_RU", "format": "json", "results": 5},
-                     headers={"User-Agent": GEO_UA}, timeout=(8, 20))
-    if r.status_code in (429,) or r.status_code >= 500:
-        raise RuntimeError(f"Yandex HTTP {r.status_code}")
-    if r.status_code >= 400:
-        raise RuntimeError(f"Yandex HTTP {r.status_code}: {r.text[:180]}")
-    return _geo_yandex_parse(r.json())
-
-
-def _geo_yandex_reverse(lat, lon, api_key):
-    if not api_key:
-        return {}
-    r = requests.get("https://geocode-maps.yandex.ru/v1/",
-                     params={"apikey": api_key, "geocode": f"{lon},{lat}", "kind": "district",
-                             "lang": "ru_RU", "format": "json", "results": 5},
-                     headers={"User-Agent": GEO_UA}, timeout=(8, 20))
-    if r.status_code == 429 or r.status_code >= 500:
-        raise RuntimeError(f"Yandex reverse HTTP {r.status_code}")
-    if r.status_code >= 400:
-        raise RuntimeError(f"Yandex reverse HTTP {r.status_code}: {r.text[:180]}")
-    vals = _geo_yandex_parse(r.json())
-    return next((x for x in vals if x.get("d") or x.get("s")), vals[0] if vals else {})
-
-
-def _geo_2gis_adm(item):
-    """Выбирает городской район из adm_div 2ГИС, не подменяя его регионом/городом."""
-    district = locality = ""
-    for part in (item or {}).get("adm_div") or []:
-        typ = norm(str(part.get("type") or part.get("kind") or ""))
-        name = (part.get("name") or "").strip()
-        if not name:
-            continue
-        if any(x in typ for x in ("район", "district")) and not district:
-            district = name
-        elif any(x in typ for x in ("город", "city", "насел")) and not locality:
-            locality = name
-    return district, locality
-
-
-def _geo_2gis_all(q, api_key):
-    if not api_key:
-        return []
-    r = requests.get("https://catalog.api.2gis.com/3.0/items/geocode",
-                     params={"q": q, "fields": "items.point,items.geometry.centroid,items.adm_div,items.address,items.full_address_name",
-                             "key": api_key}, headers={"User-Agent": GEO_UA}, timeout=(8, 20))
-    if r.status_code == 429 or r.status_code >= 500:
-        raise RuntimeError(f"2GIS HTTP {r.status_code}")
-    if r.status_code >= 400:
-        raise RuntimeError(f"2GIS HTTP {r.status_code}: {r.text[:180]}")
-    out = []
-    for item in ((r.json().get("result") or {}).get("items") or []):
-        d, loc = _geo_2gis_adm(item)
-        pt = item.get("point") or (item.get("geometry") or {}).get("centroid") or {}
-        try:
-            lat, lon = float(pt.get("lat")), float(pt.get("lon"))
-        except (TypeError, ValueError, AttributeError):
-            lat = lon = None
-        out.append({"d": d, "s": "", "loc": loc,
-                    "disp": item.get("full_address_name") or item.get("address_name") or item.get("name") or "",
-                    "lat": lat, "lon": lon})
-    return out
-
-
-def _geo_2gis_reverse(lat, lon, api_key):
-    if not api_key:
-        return {}
-    r = requests.get("https://catalog.api.2gis.com/3.0/items/geocode",
-                     params={"lon": lon, "lat": lat,
-                             "fields": "items.adm_div,items.address,items.full_address_name", "key": api_key},
-                     headers={"User-Agent": GEO_UA}, timeout=(8, 20))
-    if r.status_code == 429 or r.status_code >= 500:
-        raise RuntimeError(f"2GIS reverse HTTP {r.status_code}")
-    if r.status_code >= 400:
-        raise RuntimeError(f"2GIS reverse HTTP {r.status_code}: {r.text[:180]}")
-    items = (r.json().get("result") or {}).get("items") or []
-    for item in items:
-        d, loc = _geo_2gis_adm(item)
-        if d or loc:
-            return {"d": d, "s": "", "loc": loc}
-    return {}
-
-
-
-def _geo_overpass_point(lat, lon):
-    """Бесплатный поиск административной области OSM, содержащей координату.
-    Используется только после геокодирования; ответ не заменяет проверку города.
-    """
-    query = f"""[out:json][timeout:20];
-is_in({float(lat)},{float(lon)})->.a;
-area.a[boundary=administrative][name];
-out tags;"""
-    last_error = None
-    for endpoint in ("https://overpass-api.de/api/interpreter",
-                     "https://overpass.kumi.systems/api/interpreter"):
-        try:
-            r = requests.post(endpoint, data={"data": query},
-                              headers={"User-Agent": GEO_UA}, timeout=(8, 25))
-            if r.status_code == 429 or r.status_code >= 500:
-                raise RuntimeError(f"HTTP {r.status_code}")
-            r.raise_for_status()
-            elements = (r.json() or {}).get("elements", [])
-            names = []
-            for el in elements:
-                tags = el.get("tags") or {}
-                name = (tags.get("name:ru") or tags.get("name") or "").strip()
-                if not name:
-                    continue
-                admin = str(tags.get("admin_level") or "")
-                # Уровни 8–10 обычно соответствуют городским районам/муниципальным частям.
-                if admin in ("8", "9", "10") and re.search(r"(?i)район|округ", name):
-                    names.append((admin, name))
-            if names:
-                names.sort(key=lambda x: (int(x[0]), len(x[1])))
-                return {"d": names[0][1], "s": "", "loc": ""}
-            return {}
-        except Exception as exc:
-            last_error = exc
-    if last_error:
-        raise last_error
-    return {}
-
-
-def geocode_district(address, city, yandex_key="", twogis_key=""):
-    """Ищет район через OSM/Photon, затем Yandex и 2ГИС. None означает сетевой сбой."""
+def geocode_district(address, city):
+    # -> {"d","s"} (район найден или пустой, если не найден) либо None при сбое сети.
+    # Порядок: несколько вариантов запроса (Nominatim, затем Photon); если адрес нашёлся,
+    # но района в ответе нет — обратный геокодинг по координатам (разный масштаб).
     city_n = norm(city or "")
     variants = _geo_variants(address, city)
     any_ok = False
-    answered = set()
-    partial = False
-    hit = None
+    answered = set()    # какие геокодеры реально ответили (хотя бы раз)
+    partial = [False]   # были сбои запросов: «не найден» тогда ненадёжен
+    hit = None          # первый кандидат нужного города (для обратного геокодинга)
 
     def city_ok(c):
-        disp = norm(c.get("disp") or "")
-        if not city_n or not disp:
-            return True
-        # Проверяем и полное название населённого пункта, и короткие варианты.
-        return city_n in disp or disp in city_n or city_n[:max(4, len(city_n)-2)] in disp
+        return (not city_n) or (not c.get("disp")) or city_n in norm(c["disp"]) \
+            or city_n[:max(4, len(city_n) - 2)] in norm(c["disp"])
 
     def done(res, how):
         log(f"[районы] «{address[:70]}» -> {res.get('d')!r}/{res.get('s')!r} ({how})")
-        return {"d": res.get("d", ""), "s": res.get("s", ""), "t": int(time.time()),
-                "v": GEO_VER, "loc": res.get("loc") or (hit or {}).get("loc", ""), "src": how}
+        return {"d": res.get("d", ""), "s": res.get("s", ""), "t": int(time.time()), "v": GEO_VER,
+                "loc": res.get("loc") or (hit or {}).get("loc", "")}
 
-    # Только бесплатные открытые источники: Nominatim и Photon.
-    providers = [("nominatim", _geo_nominatim_all), ("photon", _geo_photon_all)]
-
-    for name, fn in providers:
+    for fi, fn in enumerate((_geo_nominatim_all, _geo_photon_all)):
         for q in variants:
             try:
                 cands = fn(q)
-                any_ok = True
-                answered.add(name)
             except Exception as e:
-                log(f"[районы] {name} «{q}»: {type(e).__name__}: {e}")
-                partial = True
+                log(f"[районы] {fn.__name__} «{q}»: {type(e).__name__}: {e}")
+                partial[0] = True
                 continue
+            any_ok = True
+            answered.add(fi)
             cands = [c for c in cands if city_ok(c)]
             for c in cands:
-                if c.get("d") or c.get("s"):
-                    return done(c, f"{name}: {q}")
-            if cands and hit is None:
-                hit = next((c for c in cands if c.get("lat") is not None and c.get("lon") is not None), None)
-                if hit is None:
-                    hit = cands[0]
+                if c["d"] or c["s"]:
+                    return done(c, f"{fn.__name__}: {q}")
+            if cands and hit is None and cands[0].get("lat") and cands[0].get("lon"):
+                hit = cands[0]
+        if hit:
+            break       # адрес найден, но без района — дальше обратный геокодинг
 
-    # Если адрес найден, но прямой ответ не содержит район, ищем район по координатам.
-    if hit and hit.get("lat") is not None and hit.get("lon") is not None:
-        reverses = [("nominatim", lambda: _geo_nominatim_reverse(hit["lat"], hit["lon"], z)) for z in (16, 14, 12)]
-        reverses.append(("photon", lambda: _geo_photon_reverse(hit["lat"], hit["lon"])))
-        reverses.append(("overpass", lambda: _geo_overpass_point(hit["lat"], hit["lon"])))
-        for name, fn in reverses:
+    if hit:
+        for zoom in (16, 14, 12):
             try:
-                rv = fn()
-                any_ok = True
-                answered.add(name)
-                if rv.get("d") or rv.get("s"):
-                    return done(rv, f"{name} reverse")
+                rv = _geo_nominatim_reverse(hit["lat"], hit["lon"], zoom)
             except Exception as e:
-                partial = True
-                log(f"[районы] {name} reverse: {type(e).__name__}: {e}")
-
+                log(f"[районы] reverse z{zoom}: {type(e).__name__}: {e}")
+                partial[0] = True
+                continue
+            if rv["d"] or rv["s"]:
+                return done(rv, f"reverse z{zoom}")
+        try:
+            rv = _geo_photon_reverse(hit["lat"], hit["lon"])
+            if rv["d"] or rv["s"]:
+                return done(rv, "photon reverse")
+        except Exception as e:
+            log(f"[районы] photon reverse: {type(e).__name__}: {e}")
     if not any_ok:
-        return None
-    log(f"[районы] «{address[:70]}»: район не найден (провайдеры: {', '.join(answered)})")
-    res = {"d": "", "s": "", "t": int(time.time()), "v": GEO_VER,
-           "loc": (hit or {}).get("loc", "")}
-    # Неудачу считаем предварительной: хотя бы один дополнительный источник не ответил.
-    if partial or len(answered) < 3:
-        res["p"] = 1
+        return None          # геокодеры не ответили — не запоминаем «не найдено»
+    log(f"[районы] «{address[:70]}»: район не найден (запросы: {variants})")
+    res = {"d": "", "s": "", "t": int(time.time()), "v": GEO_VER, "loc": (hit or {}).get("loc", "")}
+    if partial[0] or len(answered) < 2:
+        res["p"] = 1              # отвечал один геокодер или были сбои — не считаем «не найден» окончательным
     return res
 
 
@@ -3564,8 +3405,6 @@ class App:
         self.net_url = tk.StringVar(value="http://127.0.0.1:12334")
         self.net_ip = tk.StringVar(value="")        # свой IP для sheets.googleapis.com
         self.avito_px = tk.StringVar(value="")      # свои прокси для Авито (через пробел)
-        self.yandex_geo_key = tk.StringVar(value="")
-        self.twogis_geo_key = tk.StringVar(value="")
         self.refresh_min = tk.IntVar(value=5)      # 0 — только вручную
         self.ui_font = tk.IntVar(value=int(UI["font"] * 100))
         self.ui_pad = tk.StringVar(value="Компактные")
@@ -3614,8 +3453,6 @@ class App:
         self._geo_save_id = None
         self.win_preset = tk.StringVar(value="Среднее (640×860)")
         self._load_config()
-        # Поток геокодирования читает обычные строки, а не Tk StringVar (Tkinter не thread-safe).
-        self._geo_api_keys = (self.yandex_geo_key.get().strip(), self.twogis_geo_key.get().strip())
         UI["font"] = max(0.5, min(1.5, self.ui_font.get() / 100))
         self._key_gap = KEYGAP_CHOICES.get(self.key_gap_name.get(), 0)
         if not self.update_source.get():                     # update_source.txt рядом с программой
@@ -3631,9 +3468,7 @@ class App:
                      self.payout_online, self.payout_cooper):
             var_.trace_add("write", self._on_payout_soon)
         UI["pad"] = PAD_CHOICES.get(self.ui_pad.get(), 0.55)
-        # На 1366×768 нельзя располагать вакансии и карточку рядом: каждая часть становится слишком узкой.
-        # Горизонтальная компоновка включается только на больших мониторах.
-        self._wide = root.winfo_screenwidth() >= 1600 and root.winfo_screenheight() >= 900
+        self._wide = root.winfo_screenheight() < 850 and root.winfo_screenwidth() >= 1200     # ноутбук
         UI["dense"] = bool(self.dense.get()) or self._wide
 
         root.title(APP_NAME)
@@ -3645,8 +3480,7 @@ class App:
         root.columnconfigure(0, weight=1)
 
         # ----- верхняя панель (компактная) -----
-        root.minsize(min(520, max(420, root.winfo_screenwidth() - 30)),
-                     min(560, max(420, root.winfo_screenheight() - 120)))
+        root.minsize(min(520, max(420, root.winfo_screenwidth() - 30)), min(600, max(420, root.winfo_screenheight() - 120)))
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)      # вся высота — у блока со списками
 
@@ -4086,7 +3920,6 @@ class App:
 
     def _save_config(self):
         self._capture_window()
-        self._geo_api_keys = (self.yandex_geo_key.get().strip(), self.twogis_geo_key.get().strip())
         try:
             import json
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
@@ -5234,7 +5067,6 @@ class App:
             nb.add(f_, text=f"  {title}  ")
             return f_
         tab_look, tab_list, tab_data = _tab("Внешний вид"), _tab("Список вакансий"), _tab("Данные")
-        tab_geo = _tab("Районы")
         tab_proj = _tab("Проекты (Оффлайн)")
         tab_inc, tab_pay, tab_upd = _tab("Доход"), _tab("Выплаты"), _tab("Обновление программы")
 
@@ -5299,23 +5131,6 @@ class App:
         tarf.grid(row=1, column=0, sticky="ew", pady=(14, 0))
         ttk.Checkbutton(tarf, text="Спец. тариф (ставка от администратора)", variable=self.use_special,
                         command=self.on_special_change).grid(row=0, column=0, sticky="w", pady=3)
-
-        # --- Бесплатное определение районов ---
-        geo_box = ttk.LabelFrame(tab_geo, text=" Бесплатные источники районов ", padding=12)
-        geo_box.grid(row=0, column=0, sticky="ew")
-        ttk.Label(geo_box, text=(
-            "Платные API Яндекса и 2ГИС не используются.\n\n"
-            "1. OpenStreetMap Nominatim — поиск адреса и координат.\n"
-            "2. Photon — дополнительный поиск адреса.\n"
-            "3. OpenStreetMap Overpass — проверка административных границ вокруг найденных координат.\n\n"
-            "Результаты сохраняются в локальный кэш. Публичные серверы имеют ограничения частоты запросов, "
-            "поэтому массовая обработка выполняется последовательно. Для некоторых городов границы районов "
-            "могут отсутствовать в открытых данных."), style="Muted.TLabel",
-            wraplength=720, justify="left").grid(row=0, column=0, sticky="w")
-        ttk.Label(tab_geo, text="Порядок: Nominatim → Photon → обратное определение по координатам → Overpass. "
-                  "Никакие платные ключи или подписки не требуются.",
-                  style="Muted.TLabel", wraplength=720).grid(row=1, column=0, sticky="w", pady=(12, 0))
-        tab_geo.columnconfigure(0, weight=1)
 
         # --- Данные ---
         updf = ttk.LabelFrame(tab_data, text=" Обновление базы ", padding=12)
@@ -6903,15 +6718,9 @@ class App:
                     t = (avail - sm_) / float(sb_ - sm_)
                     widths = {c: mins[c] + (base[c] - mins[c]) * t for c in cols}
                 else:
-                    # Экстремально узкое окно: временно ужимаем и minwidth пропорционально,
-                    # сохраняя читаемый минимум и не создавая огромную горизонтальную таблицу.
-                    floor = 28
-                    room = max(len(cols) * floor, avail)
-                    extra = max(0, room - len(cols) * floor)
-                    msum = max(1, sum(max(0, mins[c] - floor) for c in cols))
-                    widths = {c: floor + extra * max(0, mins[c] - floor) / msum for c in cols}
+                    widths = dict(mins)
                 for c in cols:
-                    tree.column(c, width=max(28, int(widths[c])))
+                    tree.column(c, width=int(widths[c]))
                 tree.xview_moveto(0)
             except tk.TclError:
                 pass
