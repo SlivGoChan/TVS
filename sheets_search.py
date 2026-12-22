@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.0328"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.0339"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3620,11 +3620,6 @@ class App:
         self._geo_save_id = None
         self.win_preset = tk.StringVar(value="Среднее (640×860)")
         self.layout_mode = tk.StringVar(value="Автоматически")  # Авто / Ноутбук / Монитор
-        self.wallpaper_path = tk.StringVar(value="")
-        self.wallpaper_opacity = tk.IntVar(value=35)
-        self.wallpaper_fit = tk.StringVar(value="Заполнить")
-        self._wallpaper_photo = None
-        self._wallpaper_after = None
         self._load_config()
         # Поток геокодирования читает обычные строки, а не Tk StringVar (Tkinter не thread-safe).
         self._geo_api_keys = (self.yandex_geo_key.get().strip(), self.twogis_geo_key.get().strip())
@@ -3999,8 +3994,6 @@ class App:
         root.bind("<Configure>", self._on_root_configure)
 
         self._apply_density()
-        if self.wallpaper_path.get():
-            root.after(250, self._apply_wallpaper)
         self._apply_host_override()
         apply_network_settings(self.net_mode.get(), self.net_url.get())
         self._update_map_button()
@@ -4082,9 +4075,6 @@ class App:
                     var_.set(str(cfg[nm_]))
                 if cfg.get("layout_mode") in ("Автоматически", "Ноутбук", "Монитор"):
                     self.layout_mode.set(cfg["layout_mode"])
-                self.wallpaper_path.set(str(cfg.get("wallpaper_path") or ""))
-                self.wallpaper_opacity.set(max(0, min(100, int(cfg.get("wallpaper_opacity", 35)))))
-                self.wallpaper_fit.set(cfg.get("wallpaper_fit") if cfg.get("wallpaper_fit") in ("Заполнить", "Вписать") else "Заполнить")
                 self._win_geom = str(cfg.get("win_geom") or "")
                 self._win_state = "zoomed" if cfg.get("win_state") == "zoomed" else "normal"
                 sr_ = cfg.get("sash")
@@ -4115,9 +4105,6 @@ class App:
                     "show_inactive": self.show_inactive.get(),
                     "dense": self.dense.get(),
                     "layout_mode": self.layout_mode.get(),
-                    "wallpaper_path": self.wallpaper_path.get(),
-                    "wallpaper_opacity": self.wallpaper_opacity.get(),
-                    "wallpaper_fit": self.wallpaper_fit.get(),
                     "inactive_color": self.inactive_color.get(),
                     "topmost": self.topmost.get(),
                     "theme": self.theme_var.get(),
@@ -5184,11 +5171,6 @@ class App:
         if self._rescale_id:
             self.root.after_cancel(self._rescale_id)
         self._rescale_id = self.root.after(120, self._apply_scale)
-        if self.wallpaper_path.get():
-            if self._wallpaper_after:
-                try: self.root.after_cancel(self._wallpaper_after)
-                except Exception: pass
-            self._wallpaper_after = self.root.after(180, self._apply_wallpaper)
 
     def _rewrap_keys(self, width=None):
         """Ширина переноса текста: левая и правая колонки — по половине окна, длинные поля — на всю."""
@@ -5238,105 +5220,6 @@ class App:
         self._apply_key_spacing(sc)
         self.root.after_idle(self._rewrap_keys)
 
-    def _choose_wallpaper(self):
-        path = filedialog.askopenfilename(parent=self._set_win, title="Выберите обои",
-            filetypes=(("Изображения", "*.png *.jpg *.jpeg *.webp *.bmp"), ("Все файлы", "*.*")))
-        if path:
-            self.wallpaper_path.set(path)
-            self._save_config()
-            self._apply_wallpaper()
-
-    def _clear_wallpaper(self):
-        self.wallpaper_path.set("")
-        self._save_config()
-        self._apply_wallpaper()
-
-    def _wallpaper_changed(self, *_):
-        if hasattr(self, "wallpaper_opacity_label"):
-            self.wallpaper_opacity_label.configure(text=f"{self.wallpaper_opacity.get()}%")
-        self._save_config()
-        self._apply_wallpaper()
-
-    def _apply_wallpaper(self):
-        """Показывает обои в корневом окне и под крупными рабочими панелями."""
-        path = self.wallpaper_path.get().strip()
-        targets = [self.root]
-        # Отдельные фоновые слои внутри панелей нужны потому, что дочерние
-        # Tk/ttk-виджеты перекрывают фон корневого окна целиком.
-        for name in ("pane1", "pane2", "pane3"):
-            widget = getattr(self, name, None)
-            if widget is not None:
-                targets.append(widget)
-        if not path:
-            for lbl in getattr(self, "_wallpaper_labels", {}).values():
-                try:
-                    if lbl.winfo_exists():
-                        lbl.place_forget()
-                except Exception:
-                    pass
-            self._wallpaper_photo = None
-            self._wallpaper_photos = {}
-            return
-        try:
-            from PIL import Image, ImageTk
-            if not os.path.isfile(path):
-                raise OSError("Файл обоев не найден")
-            rw, rh = max(1, self.root.winfo_width()), max(1, self.root.winfo_height())
-            source = Image.open(path).convert("RGBA")
-            if self.wallpaper_fit.get() == "Вписать":
-                source.thumbnail((rw, rh), Image.Resampling.LANCZOS)
-                base = Image.new("RGBA", (rw, rh), (0, 0, 0, 0))
-                base.alpha_composite(source, ((rw-source.width)//2, (rh-source.height)//2))
-            else:
-                ratio = max(rw / source.width, rh / source.height)
-                nw, nh = max(rw, round(source.width*ratio)), max(rh, round(source.height*ratio))
-                source = source.resize((nw, nh), Image.Resampling.LANCZOS)
-                x, y = (nw-rw)//2, (nh-rh)//2
-                base = source.crop((x, y, x+rw, y+rh))
-            alpha = base.getchannel("A").point(lambda a: int(a * max(0, min(100, self.wallpaper_opacity.get())) / 100))
-            base.putalpha(alpha)
-
-            labels = getattr(self, "_wallpaper_labels", {})
-            photos = {}
-            for index, parent in enumerate(targets):
-                try:
-                    if not parent.winfo_exists():
-                        continue
-                    parent.update_idletasks()
-                    if parent is self.root:
-                        px, py, pw, ph = 0, 0, rw, rh
-                    else:
-                        px = parent.winfo_rootx() - self.root.winfo_rootx()
-                        py = parent.winfo_rooty() - self.root.winfo_rooty()
-                        pw, ph = max(1, parent.winfo_width()), max(1, parent.winfo_height())
-                    crop = base.crop((max(0, px), max(0, py), min(rw, px+pw), min(rh, py+ph)))
-                    if crop.width != pw or crop.height != ph:
-                        fitted = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-                        if crop.width and crop.height:
-                            fitted.alpha_composite(crop, (max(0, -px), max(0, -py)))
-                        crop = fitted
-                    photo = ImageTk.PhotoImage(crop)
-                    key = str(index)
-                    label = labels.get(key)
-                    if label is None or not label.winfo_exists() or label.master is not parent:
-                        label = tk.Label(parent, bd=0, highlightthickness=0, image=photo)
-                        labels[key] = label
-                    else:
-                        label.configure(image=photo)
-                    label.place(x=0, y=0, relwidth=1, relheight=1)
-                    label.lower()
-                    photos[key] = photo
-                except Exception:
-                    continue
-            self._wallpaper_labels = labels
-            self._wallpaper_photos = photos
-            self._wallpaper_photo = photos.get("0")
-        except Exception as exc:
-            try:
-                messagebox.showwarning("Обои", f"Не удалось применить изображение.\n{exc}", parent=self.root)
-            except Exception:
-                pass
-
     def open_settings(self):
         w = getattr(self, "_set_win", None)
         try:
@@ -5368,25 +5251,6 @@ class App:
         # --- Внешний вид ---
         look = ttk.LabelFrame(tab_look, text=" Оформление ", padding=12)
         look.grid(row=0, column=0, sticky="ew")
-        wall = ttk.LabelFrame(tab_look, text=" Обои программы ", padding=12)
-        wall.grid(row=2, column=0, sticky="ew", pady=(14, 0))
-        wall.columnconfigure(1, weight=1)
-        ttk.Label(wall, text="Изображение:").grid(row=0, column=0, sticky="w", pady=3)
-        ttk.Entry(wall, textvariable=self.wallpaper_path, state="readonly", width=48).grid(row=0, column=1, sticky="ew", padx=8)
-        ttk.Button(wall, text="Выбрать…", command=self._choose_wallpaper).grid(row=0, column=2, padx=3)
-        ttk.Button(wall, text="Убрать", command=self._clear_wallpaper).grid(row=0, column=3, padx=3)
-        ttk.Label(wall, text="Прозрачность:").grid(row=1, column=0, sticky="w", pady=(8, 3))
-        opacity = ttk.Scale(wall, from_=0, to=100, variable=self.wallpaper_opacity,
-                            command=lambda _v: self._wallpaper_changed())
-        opacity.grid(row=1, column=1, sticky="ew", padx=8, pady=(8, 3))
-        self.wallpaper_opacity_label = ttk.Label(wall, text=f"{self.wallpaper_opacity.get()}%")
-        self.wallpaper_opacity_label.grid(row=1, column=2, sticky="w")
-        ttk.Label(wall, text="Отображение:").grid(row=2, column=0, sticky="w", pady=3)
-        fit = ttk.Combobox(wall, textvariable=self.wallpaper_fit, values=("Заполнить", "Вписать"), state="readonly", width=14)
-        fit.grid(row=2, column=1, sticky="w", padx=8)
-        fit.bind("<<ComboboxSelected>>", lambda _e: self._wallpaper_changed())
-        ttk.Label(wall, text="Для работы с обоями требуется Pillow (PIL).", style="Muted.TLabel").grid(
-            row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
         vrow = ttk.Frame(look)
         vrow.grid(row=0, column=0, sticky="w")
         ttk.Label(vrow, text="Тема:").grid(row=0, column=0, sticky="w", pady=3)
