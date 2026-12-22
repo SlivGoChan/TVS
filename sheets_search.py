@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.17.1359"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.22.1047"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -366,7 +366,7 @@ UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4
 AUTO_REFRESH_SEC = 300
 WINDOW_SIZE = "640x860+20+20"     # окно «сбоку»: средний размер
 # Настройки вида (меняются в «Настройки → Вид»): множитель шрифта и отступов кнопок.
-UI = {"font": 0.9, "pad": 0.55}
+UI = {"font": 0.9, "pad": 0.55, "dense": False}
 PAD_CHOICES = {"Компактные": 0.55, "Обычные": 1.0, "Крупные": 1.3}
 # Расстояние между строками «Ключевых полей» (пикселей при масштабе 100%)
 KEYGAP_CHOICES = {"Плотно": 0, "Компактно": 1, "Обычно": 3, "Свободно": 5}
@@ -375,6 +375,10 @@ WIN_PRESETS = {"Маленькое (520×700)": (520, 700), "Среднее (640
                "Большое (780×1000)": (780, 1000)}
 BASE_W, BASE_H = 640, 860         # при таком размере шрифт 100%, дальше масштабируется
 TREE_ROW = 32                     # высота строки списков при масштабе 100%
+
+
+def tree_row_h():
+    return 22 if UI.get("dense") else TREE_ROW      # плотный режим: строки ниже, на экране больше вакансий
 # Папка программы: рядом с .exe (если собрано PyInstaller) или рядом со скриптом.
 # Предпочитаем IPv4: в части сетей IPv6-маршрут «висит», и каждое соединение ждёт таймаут.
 _orig_getaddrinfo = socket.getaddrinfo
@@ -515,18 +519,18 @@ def scale_fonts(scale):
 
 THEMES = {
     "Светлая": {
-        "bg": "#f4f5f9", "fg": "#1c2030", "field": "#ffffff", "muted": "#6a7185",
-        "head": "#eceef6", "sel": "#e3e8ff", "sel_fg": "#1c2030",
-        "border": "#dcdfeb", "btn": "#e9ebf4",
+        "bg": "#f4f5f9", "fg": "#1c2030", "field": "#ffffff", "muted": "#586078",
+        "head": "#e6e9f4", "sel": "#d8e0ff", "sel_fg": "#1c2030",
+        "border": "#c2c7da", "btn": "#e2e5f1", "btn_border": "#c2c7da",
         "accent": "#4f5bd5", "accent_fg": "#ffffff", "accent_hover": "#434ec0",
-        "ok": "#15803d", "err": "#c62828", "okey": "#c026d3",
+        "ok": "#15803d", "err": "#c62828", "okey": "#c026d3", "warn": "#b45309",
     },
     "Тёмная": {
         "bg": "#14161c", "fg": "#e7e9f0", "field": "#1d2028", "muted": "#8a91a4",
         "head": "#252934", "sel": "#31397a", "sel_fg": "#ffffff",
-        "border": "#2c303c", "btn": "#272b36",
+        "border": "#2c303c", "btn": "#272b36", "btn_border": "#272b36",
         "accent": "#7b86ff", "accent_fg": "#10121a", "accent_hover": "#98a1ff",
-        "ok": "#4ade80", "err": "#ff7b7b", "okey": "#ff7ad9",
+        "ok": "#4ade80", "err": "#ff7b7b", "okey": "#ff7ad9", "warn": "#ffb347",
     },
 }
 
@@ -550,7 +554,7 @@ def apply_theme(root, name):
     style.configure("Section.TLabel", font="AppBold")
     style.configure("Key.TLabel", font="AppKey")
     style.configure("KeyBold.TLabel", font="AppKeyBold")
-    style.configure("KeyWarn.TLabel", font="AppKeyBold", foreground="#ffb347")
+    style.configure("KeyWarn.TLabel", font="AppKeyBold", foreground=t["warn"])
     style.configure("KeyOkey.TLabel", font="AppKeyBold", foreground=t["okey"])
     style.configure("KeyMuted.TLabel", font="AppKey", foreground=t["muted"])
     style.configure("KeyOkeyTitle.TLabel", font="AppBold", foreground=t["okey"])
@@ -575,7 +579,7 @@ def apply_theme(root, name):
               darkcolor=[("focus", t["accent"])])
 
     style.configure("TButton", background=t["btn"], foreground=t["fg"],
-                    bordercolor=t["btn"], lightcolor=t["btn"], darkcolor=t["btn"],
+                    bordercolor=t["btn_border"], lightcolor=t["btn"], darkcolor=t["btn"],
                     padding=(10, 6), relief="flat", focuscolor=t["btn"])
     style.map("TButton",
               background=[("disabled", t["btn"]), ("pressed", t["sel"]), ("active", t["sel"])],
@@ -597,7 +601,7 @@ def apply_theme(root, name):
 
     # переключатель режимов в виде «таблеток»
     style.configure("Mode.Toolbutton", background=t["btn"], foreground=t["fg"],
-                    bordercolor=t["btn"], lightcolor=t["btn"], darkcolor=t["btn"],
+                    bordercolor=t["btn_border"], lightcolor=t["btn"], darkcolor=t["btn"],
                     padding=(10, 4), relief="flat", focuscolor=t["btn"])
     style.map("Mode.Toolbutton",
               background=[("selected", t["accent"]), ("active", t["sel"])],
@@ -631,7 +635,7 @@ def apply_theme(root, name):
     style.configure("Treeview", background=t["field"], fieldbackground=t["field"],
                     foreground=t["fg"], bordercolor=t["border"],
                     lightcolor=t["field"], darkcolor=t["field"],
-                    rowheight=TREE_ROW, borderwidth=1, font="AppTree")
+                    rowheight=tree_row_h(), borderwidth=1, font="AppTree")
     style.configure("Treeview.Heading", background=t["head"], foreground=t["muted"],
                     bordercolor=t["head"], lightcolor=t["head"], darkcolor=t["head"],
                     relief="flat", padding=(8, 5), font="AppHead")
@@ -658,14 +662,16 @@ def apply_theme(root, name):
                     lightcolor=t["accent"], darkcolor=t["accent"], thickness=4)
 
     # размер кнопок и полей — по настройке «Вид»
+    dense_k = 0.75 if UI.get("dense") else 1.0          # плотный режим: кнопки и поля ещё компактнее
+
     def P(a, b):
-        return (max(2, round(a * UI["pad"])), max(1, round(b * UI["pad"])))
+        return (max(2, round(a * UI["pad"] * dense_k)), max(1, round(b * UI["pad"] * dense_k)))
     style.configure("TButton", padding=P(10, 6))
     style.configure("Accent.TButton", padding=P(10, 4))
     style.configure("Mode.Toolbutton", padding=P(10, 4))
     style.configure("Small.TButton", padding=P(8, 3))
-    style.configure("TEntry", padding=max(2, round(6 * UI["pad"])))
-    style.configure("TCombobox", padding=max(2, round(5 * UI["pad"])))
+    style.configure("TEntry", padding=max(2, round(6 * UI["pad"] * dense_k)))
+    style.configure("TCombobox", padding=max(2, round(5 * UI["pad"] * dense_k)))
     style.configure("Treeview.Heading", padding=P(8, 5))
     return t
 
@@ -1045,6 +1051,18 @@ def _save_token(creds):
         log("Не удалось сохранить token.json (вход придётся повторить при следующем запуске)", exc=True)
 
 
+LOGIN_HOOK = None          # App подставляет функцию, чтобы показать причину входа в строке состояния
+
+
+def _login_say(msg):
+    log(msg)
+    try:
+        if LOGIN_HOOK:
+            LOGIN_HOOK(msg)
+    except Exception:
+        pass
+
+
 def get_service():
     global _CREDS
     creds = None
@@ -1076,7 +1094,10 @@ def get_service():
                     log(f"Обновление входа: временная ошибка ({attempt}/3): {e}")
                     time.sleep(1.5)
                     continue
-                log(f"Вход Google больше не действителен ({e}) — нужен новый вход")
+                why = ("Google попросил войти заново: вход устарел или отозван. Если это повторяется раз в неделю — "
+                       "в Google Cloud приложение стоит в режиме «Testing» (там вход живёт 7 дней), переведите его "
+                       "в «In production».") if "invalid_grant" in str(e) else f"Google попросил войти заново ({e})"
+                _login_say(why)
                 creds = None
                 net_err = None
                 break
@@ -1096,7 +1117,11 @@ def get_service():
             raise FileNotFoundError(
                 "Не найден credentials.json рядом с программой")
         flow = InstalledAppFlow.from_client_secrets_file(CREDS_FILE, SCOPES)
-        creds = flow.run_local_server(port=0)
+        _login_say("Открываю браузер для входа в Google — подтвердите вход (ждёт 5 минут)…")
+        try:
+            creds = flow.run_local_server(port=0, timeout_seconds=300)
+        except TypeError:                       # старая версия библиотеки без timeout_seconds
+            creds = flow.run_local_server(port=0)
         _save_token(creds)
     _CREDS = creds
     return build("sheets", "v4", credentials=creds, cache_discovery=False)
@@ -1436,6 +1461,28 @@ def save_leads(items):
 
 # ---------------- автообновление программы ----------------
 UPDATE_APP_PATH = os.environ.get("TVS_APP_PATH", "")      # путь запущенного .py (его задаёт лаунчер)
+
+
+def bad_versions_file():
+    return os.path.join(os.path.dirname(UPDATE_APP_PATH), "bad_versions.txt") if UPDATE_APP_PATH else ""
+
+
+def read_bad_versions():
+    """Версии, на которые не надо обновляться (после отката или если не запустились): общий файл с лаунчером."""
+    try:
+        with open(bad_versions_file(), encoding="utf-8") as f:
+            return {x.strip() for x in f if x.strip()}
+    except OSError:
+        return set()
+
+
+def file_app_version(path):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', f.read(), re.M)
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
 
 
 def _version_key(v):
@@ -2089,6 +2136,45 @@ def _probe_ip(host, ip, timeout=6.0):
             pass
 
 
+IPS_FILE = os.path.join(BASE, "sheets_search_ips.json")
+IPS_TTL = 12 * 3600
+
+
+def load_saved_ips():
+    """Рабочие адреса Google с прошлого запуска (не старше 12 часов): старт без ожидания проверки."""
+    global _LAST_PROBE
+    try:
+        with open(IPS_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        if time.time() - float(d.get("t", 0)) > IPS_TTL:
+            return False
+        ips = d.get("ips") or {}
+        if not all(ips.get(h) for h in PROBE_HOSTS):
+            return False
+        _GOOD_IPS.update({h: list(ips[h]) for h in PROBE_HOSTS})
+        _LAST_PROBE = time.monotonic()
+        log("[адреса] взяты сохранённые с прошлого запуска — проверку пропускаю")
+        return True
+    except Exception:
+        return False
+
+
+def save_ips():
+    try:
+        if _GOOD_IPS and all(_GOOD_IPS.get(h) for h in PROBE_HOSTS):
+            with open(IPS_FILE, "w", encoding="utf-8") as f:
+                json.dump({"t": time.time(), "ips": {h: _GOOD_IPS[h] for h in PROBE_HOSTS}}, f)
+    except Exception:
+        pass
+
+
+def forget_saved_ips():
+    try:
+        os.remove(IPS_FILE)
+    except OSError:
+        pass
+
+
 def probe_google_ips():
     # У Google много адресов, часть из них у провайдера «висит». Проверяем все сразу
     # (до 6 с) и дальше программа подключается только к тем, что отвечают.
@@ -2189,7 +2275,8 @@ def geo_fresh(res, city=""):
         return False
     if res.get("d") or res.get("s"):
         return True
-    return res.get("v", 0) >= GEO_VER and time.time() - res.get("t", 0) < GEO_RETRY_SEC
+    ttl = 24 * 3600 if res.get("p") else GEO_RETRY_SEC        # проверено не полностью — перепроверим через сутки
+    return res.get("v", 0) >= GEO_VER and time.time() - res.get("t", 0) < ttl
 
 
 _STREET_WORDS = (
@@ -2349,6 +2436,8 @@ def geocode_district(address, city):
     city_n = norm(city or "")
     variants = _geo_variants(address, city)
     any_ok = False
+    answered = set()    # какие геокодеры реально ответили (хотя бы раз)
+    partial = [False]   # были сбои запросов: «не найден» тогда ненадёжен
     hit = None          # первый кандидат нужного города (для обратного геокодинга)
 
     def city_ok(c):
@@ -2360,14 +2449,16 @@ def geocode_district(address, city):
         return {"d": res.get("d", ""), "s": res.get("s", ""), "t": int(time.time()), "v": GEO_VER,
                 "loc": res.get("loc") or (hit or {}).get("loc", "")}
 
-    for fn in (_geo_nominatim_all, _geo_photon_all):
+    for fi, fn in enumerate((_geo_nominatim_all, _geo_photon_all)):
         for q in variants:
             try:
                 cands = fn(q)
             except Exception as e:
                 log(f"[районы] {fn.__name__} «{q}»: {type(e).__name__}: {e}")
+                partial[0] = True
                 continue
             any_ok = True
+            answered.add(fi)
             cands = [c for c in cands if city_ok(c)]
             for c in cands:
                 if c["d"] or c["s"]:
@@ -2383,6 +2474,7 @@ def geocode_district(address, city):
                 rv = _geo_nominatim_reverse(hit["lat"], hit["lon"], zoom)
             except Exception as e:
                 log(f"[районы] reverse z{zoom}: {type(e).__name__}: {e}")
+                partial[0] = True
                 continue
             if rv["d"] or rv["s"]:
                 return done(rv, f"reverse z{zoom}")
@@ -2395,7 +2487,60 @@ def geocode_district(address, city):
     if not any_ok:
         return None          # геокодеры не ответили — не запоминаем «не найдено»
     log(f"[районы] «{address[:70]}»: район не найден (запросы: {variants})")
-    return {"d": "", "s": "", "t": int(time.time()), "v": GEO_VER, "loc": (hit or {}).get("loc", "")}
+    res = {"d": "", "s": "", "t": int(time.time()), "v": GEO_VER, "loc": (hit or {}).get("loc", "")}
+    if partial[0] or len(answered) < 2:
+        res["p"] = 1              # отвечал один геокодер или были сбои — не считаем «не найден» окончательным
+    return res
+
+
+MANUAL_DISTRICTS_FILE = os.path.join(APP_DIR, "districts_manual.txt")
+MANUAL_TEMPLATE = """# Ручные районы. Одна строка = одно правило:   Город ; часть адреса ; Район
+# Часть адреса можно не писать — тогда район ставится всем адресам города:   Майкоп ; ; Центральный
+# Строки с # игнорируются. Пример:
+# Смоленск ; 25 Сентября ул., 35а ; Заднепровский
+"""
+_MANUAL_CACHE = [None, []]
+
+
+def manual_rules():
+    try:
+        mt = os.path.getmtime(MANUAL_DISTRICTS_FILE)
+    except OSError:
+        return []
+    if _MANUAL_CACHE[0] != mt:
+        rules = []
+        try:
+            with open(MANUAL_DISTRICTS_FILE, encoding="utf-8-sig") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = [x.strip() for x in line.split(";")]
+                    if len(parts) >= 3 and parts[0] and parts[2]:
+                        rules.append((norm(parts[0]), fold_homoglyphs(norm(parts[1])), parts[2]))
+        except OSError:
+            pass
+        _MANUAL_CACHE[0], _MANUAL_CACHE[1] = mt, rules
+    return _MANUAL_CACHE[1]
+
+
+def apply_manual_districts(items):
+    """Ручные районы из districts_manual.txt важнее данных карт. items: [(ключ, адрес, город)]."""
+    rules = manual_rules()
+    if not rules:
+        return 0
+    n = 0
+    for key, addr, city in items:
+        city_n, addr_n = norm(city or ""), fold_homoglyphs(norm(addr or ""))
+        for rc, ra, district in rules:
+            if rc == city_n and (not ra or ra in addr_n):
+                cur = _DISTRICTS.get(key)
+                if not (isinstance(cur, dict) and cur.get("m") and cur.get("d") == district):
+                    _DISTRICTS[key] = {"d": district, "s": "", "t": int(time.time()), "v": GEO_VER,
+                                       "loc": "вручную", "m": 1}
+                    n += 1
+                break
+    return n
 
 
 _NODIV_CACHE = (-1, frozenset())
@@ -3203,6 +3348,7 @@ class App:
         # настройки (сохраняются в конфиг)
         self.only_active = tk.BooleanVar(value=True)
         self.show_inactive = tk.BooleanVar(value=False)      # неактуальные вакансии серым в конце списка
+        self.dense = tk.BooleanVar(value=False)              # плотный режим интерфейса
         self.inactive_color = tk.StringVar(value="")         # свой цвет неактуальных строк (пусто — серый по теме)
         self.topmost = tk.BooleanVar(value=False)
         self.theme_name = "Тёмная"
@@ -3283,6 +3429,7 @@ class App:
                      self.payout_online, self.payout_cooper):
             var_.trace_add("write", self._on_payout_soon)
         UI["pad"] = PAD_CHOICES.get(self.ui_pad.get(), 0.55)
+        UI["dense"] = bool(self.dense.get())
 
         root.title(APP_NAME)
         _w, _h = WIN_PRESETS.get(self.win_preset.get(), (640, 860))
@@ -3594,6 +3741,15 @@ class App:
                 for wdg in (ttl, lbl):
                     wdg.bind("<Button-1>", lambda e, k_=key, t_=title: self._copy_field(k_, t_))
         self.key_scroll.canvas.bind("<Configure>", lambda e: self._rewrap_keys(e.width), add="+")
+        # правый клик по адресу (в карточке, в списке или на кнопке «Адрес») — открыть на карте, ничего лишнего на экране
+        self._addr_menu = tk.Menu(self.root, tearoff=0)
+        self._addr_menu.add_command(label="Открыть в 2ГИС", command=lambda: self.open_address_map("2gis"))
+        self._addr_menu.add_command(label="Открыть в Яндекс.Картах", command=lambda: self.open_address_map("yandex"))
+        self._addr_menu.add_separator()
+        self._addr_menu.add_command(label="Копировать адрес", command=lambda: self.copy("адрес"))
+        for wdg in (self.key_labels["адрес"], self.key_titles["адрес"]):
+            wdg.bind("<Button-3>", self._addr_menu_popup)
+        self.tree_vac.bind("<Button-3>", self._vac_row_menu)
         pw.add(bottom, weight=5)
 
         # ----- кнопки копирования (в две строки — помещаются в любом окне) -----
@@ -3604,9 +3760,11 @@ class App:
         for c, (txt, key) in enumerate([("Адрес", "адрес"), ("Ставка", "ставка"),
                                         ("График", "график"), ("Коммент.", "комментарий"),
                                         ("Доп. инфо", "доп_инфо")]):
-            ttk.Button(btns, text=txt, style="Small.TButton",
-                       command=lambda k=key: self.copy(k)).grid(
-                row=0, column=c, sticky="ew", padx=2)
+            b_ = ttk.Button(btns, text=txt, style="Small.TButton",
+                            command=lambda k=key: self.copy(k))
+            b_.grid(row=0, column=c, sticky="ew", padx=2)
+            if key == "адрес":
+                b_.bind("<Button-3>", self._addr_menu_popup)
         ttk.Button(btns, text="Копировать всё вместе", style="Accent.TButton",
                    command=self.copy_together).grid(
             row=1, column=0, columnspan=5, sticky="ew", padx=2, pady=(6, 0))
@@ -3620,9 +3778,18 @@ class App:
         self._rescale_id = None
         root.bind("<Configure>", self._on_root_configure)
 
+        self._apply_density()
         self._apply_host_override()
         apply_network_settings(self.net_mode.get(), self.net_url.get())
         self._update_map_button()
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
+        if self._win_state == "zoomed":
+            root.after(150, lambda: root.state("zoomed"))
+        root.after(600, self._restore_sash)
+        root.after(20, self._startup_load)            # окно уже на экране; сохранённая база и вход в Google — следом
+        self.root.after(1000, self._tick)
+
+    def _startup_load(self):
         cached = load_cache()
         if cached:
             self.records, self._cache_time = cached
@@ -3630,12 +3797,7 @@ class App:
             self._from_cache = True
             log(f"Старт из кэша: {len(self.records)} записей от {self._cache_time}")
             self.on_mode_change()
-        root.protocol("WM_DELETE_WINDOW", self._on_close)
-        if self._win_state == "zoomed":
-            root.after(150, lambda: root.state("zoomed"))
-        root.after(600, self._restore_sash)
         self.reload()
-        self.root.after(1000, self._tick)
 
     # ---------- конфиг ----------
     def _load_config(self):
@@ -3646,6 +3808,7 @@ class App:
                     cfg = json.load(f)
                 self.only_active.set(bool(cfg.get("only_active", True)))
                 self.show_inactive.set(bool(cfg.get("show_inactive", False)))
+                self.dense.set(bool(cfg.get("dense", False)))
                 self.inactive_color.set(str(cfg.get("inactive_color", "") or ""))
                 self.topmost.set(bool(cfg.get("topmost", False)))
                 self.theme_name = cfg.get("theme", self.theme_name)
@@ -3716,6 +3879,7 @@ class App:
                 json.dump({
                     "only_active": self.only_active.get(),
                     "show_inactive": self.show_inactive.get(),
+                    "dense": self.dense.get(),
                     "inactive_color": self.inactive_color.get(),
                     "topmost": self.topmost.get(),
                     "theme": self.theme_var.get(),
@@ -4014,7 +4178,10 @@ class App:
                             res = ("err", "в источнике неисправный файл — " + bad)
                         else:
                             rv = script_version(text)
-                            if ((_version_key(rv) > _version_key(APP_VERSION) or (picked and rv != APP_VERSION))
+                            if rv in read_bad_versions() and not picked:
+                                log(f"Версия {rv} отмечена как неудачная (откат) — не ставлю")
+                                res = ("same", rv)
+                            elif ((_version_key(rv) > _version_key(APP_VERSION) or (picked and rv != APP_VERSION))
                                     and rv != self._update_ready):
                                 ok, msg = self._apply_update_file(data)
                                 res = ("new", rv, ok, msg)
@@ -4079,6 +4246,49 @@ class App:
         if messagebox.askyesno("Обновление", f"Установлена версия {self._update_ready}.\nПерезапустить программу сейчас?",
                                parent=self.root):
             self.restart_app()
+
+    def rollback_version(self):
+        """Вернуть прошлую версию программы (резервная копия, которую лаунчер делает при каждом обновлении).
+        Текущая версия отмечается как неудачная — автообновление её заново не поставит, пока не выйдет новая."""
+        if not UPDATE_APP_PATH:
+            messagebox.showinfo("Откат", "Откат работает, когда программа запущена через лаунчер (exe).",
+                                parent=self._set_win if getattr(self, "_set_win", None) else self.root)
+            return
+        parent = self._set_win if getattr(self, "_set_win", None) else self.root
+        prev = UPDATE_APP_PATH[:-3] + ".prev.py"
+        pv = file_app_version(prev)
+        if not pv:
+            messagebox.showinfo("Откат", "Прошлой версии пока нет: программа ещё не обновлялась.", parent=parent)
+            return
+        if pv == APP_VERSION:
+            messagebox.showinfo("Откат", f"Прошлая версия совпадает с текущей ({pv}) — возвращать нечего.", parent=parent)
+            return
+        if not messagebox.askyesno(
+                "Вернуть прошлую версию",
+                f"Сейчас: {APP_VERSION}\nПрошлая: {pv}\n\nВернуть прошлую версию и перезапустить программу?\n"
+                "Текущая версия больше не будет ставиться автоматически, пока не выйдет новая.", parent=parent):
+            return
+        try:
+            with open(prev, "rb") as f:
+                data = f.read()
+            if validate_script(data.decode("utf-8-sig")):
+                raise ValueError("файл прошлой версии повреждён")
+            with open(UPDATE_APP_PATH, "rb") as f:                 # текущую сохраняем как «прошлую» (можно откатиться назад)
+                cur = f.read()
+            tmp = UPDATE_APP_PATH + ".new"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, UPDATE_APP_PATH)
+            with open(prev, "wb") as f:
+                f.write(cur)
+            with open(bad_versions_file(), "a", encoding="utf-8") as f:
+                f.write(APP_VERSION + "\n")
+            log(f"Откат: {APP_VERSION} -> {pv}; версия {APP_VERSION} отмечена как неудачная")
+        except Exception as e:
+            log("Откат не удался", exc=True)
+            messagebox.showerror("Откат", f"Не удалось вернуть прошлую версию:\n{type(e).__name__}: {e}", parent=parent)
+            return
+        self.restart_app()
 
     def restart_app(self):
         try:
@@ -4166,7 +4376,7 @@ class App:
                                    ("used", "Где используется", 210, True), ("why", "Причина", 240, True)):
             tr.heading(cid, text=title)
             tr.column(cid, width=w_, minwidth=40, stretch=st, anchor="w")
-        tr.tag_configure("stale", foreground="#ffb347")
+        tr.tag_configure("stale", foreground=self.t["warn"])
         tr.tag_configure("error", foreground=self.t["err"])
         vsb = ttk.Scrollbar(fr, orient="vertical", command=tr.yview)
         tr.configure(yscrollcommand=vsb.set)
@@ -4729,7 +4939,7 @@ class App:
     def _apply_key_spacing(self, sc):
         """Расстояние между строками ключевых полей: от настройки «Вид» (компактные/обычные/
         крупные) и масштаба шрифта — при компактном виде в блок влезает больше строк."""
-        base = KEYGAP_CHOICES.get(self.key_gap_name.get(), 0)
+        base = 0 if UI.get("dense") else KEYGAP_CHOICES.get(self.key_gap_name.get(), 0)
         gap = max(0, round(base * sc))
         self._key_gap = gap
         try:
@@ -4752,7 +4962,8 @@ class App:
             return
         self._scale = sc
         scale_fonts(sc)
-        ttk.Style(self.root).configure("Treeview", rowheight=max(18, round(TREE_ROW * sc)))
+        ttk.Style(self.root).configure("Treeview", rowheight=max(16 if UI.get("dense") else 18,
+                                                                  round(tree_row_h() * sc)))
         self._apply_key_spacing(sc)
         self.root.after_idle(self._rewrap_keys)
 
@@ -4810,6 +5021,8 @@ class App:
         cbw.bind("<<ComboboxSelected>>", lambda _e: self.on_window_preset())
         ttk.Checkbutton(look, text="Поверх всех окон", variable=self.topmost,
                         command=self.toggle_top).grid(row=1, column=0, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(look, text="Плотный режим (меньше отступов, больше вакансий на экране)",
+                        variable=self.dense, command=self.on_ui_change).grid(row=2, column=0, sticky="w", pady=(4, 0))
 
         colf = ttk.LabelFrame(tab_look, text=" Цвета ", padding=12)
         colf.grid(row=1, column=0, sticky="ew", pady=(14, 0))
@@ -4937,6 +5150,10 @@ class App:
         ttk.Button(btns_, text="Проверить сейчас",
                    command=lambda: self.check_update(manual=True)).pack(side="left")
         ttk.Button(btns_, text="Выбрать файл…", command=self.pick_update_file).pack(side="left", padx=(6, 0))
+        ttk.Button(upd_fr, text="Вернуть прошлую версию", command=self.rollback_version).grid(
+            row=5, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(upd_fr, text="Если после обновления что-то стало работать хуже — вернёт предыдущую версию.",
+                  style="Muted.TLabel").grid(row=5, column=1, columnspan=2, sticky="w", padx=8, pady=(10, 0))
         ttk.Label(upd_fr, text=f"Без папок и сети: положите присланный файл TVS_update.zip в папку программы — "
                                f"{APP_DIR}", style="Muted.TLabel", wraplength=700).grid(
             row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
@@ -4967,7 +5184,9 @@ class App:
         # шрифт / размер кнопок: пересобираем стили и масштаб
         UI["font"] = max(0.5, min(1.5, int(self.ui_font.get()) / 100))
         UI["pad"] = PAD_CHOICES.get(self.ui_pad.get(), 0.55)
+        UI["dense"] = bool(self.dense.get())
         self.on_theme_change()
+        self._apply_density()
 
     def on_window_preset(self):
         w_, h_ = WIN_PRESETS.get(self.win_preset.get(), (640, 860))
@@ -5370,6 +5589,180 @@ class App:
             except Exception:
                 pass
 
+    def _apply_density(self):
+        """Плотный режим: меньше пустого места между блоками (стили и высота строк — в apply_theme)."""
+        d = bool(UI.get("dense"))
+
+        def g(w, **kw):
+            try:
+                w.grid_configure(**kw)
+            except Exception:
+                pass
+
+        def cfg(w, **kw):
+            try:
+                w.configure(**kw)
+            except Exception:
+                pass
+        g(self.btn_reload.master, pady=(4, 0) if d else (10, 0))
+        g(self.search_fr, pady=(3, 0) if d else (6, 0))
+        g(self.banner, pady=(3, 0) if d else (6, 0))
+        cfg(self.banner, padding=(8, 1) if d else (10, 4))
+        cfg(self.filt_fr, padding=(8, 2, 8, 0) if d else (8, 6, 8, 0))
+        g(self.pw, pady=(3, 0) if d else (8, 0))
+        cfg(self.status.master, padding=(8, 3, 8, 0) if d else (8, 6, 8, 0))
+        for e_ in (self.entry, self.entry_tk):
+            g(e_, ipady=2 if d else 5)
+        try:
+            for w_ in self.filt_fr.winfo_children():
+                if int(w_.grid_info().get("row", -1)) == 1:
+                    g(w_, pady=(2, 0) if d else (6, 0))
+        except Exception:
+            pass
+
+    def _addr_menu_popup(self, e):
+        try:
+            self._addr_menu.tk_popup(e.x_root, e.y_root)
+        finally:
+            self._addr_menu.grab_release()
+
+    def _vac_row_menu(self, e):
+        row = self.tree_vac.identify_row(e.y)
+        if row:
+            self.tree_vac.selection_set(row)          # выбираем строку под курсором, затем меню
+            self.tree_vac.focus(row)
+            self.root.update_idletasks()
+        self._addr_menu_popup(e)
+
+    def open_address_map(self, which):
+        """Адрес выбранной вакансии — в 2ГИС или Яндекс.Картах (поиск по «город, адрес»)."""
+        k = getattr(self, "_key", None) or {}
+        addr = (k.get("адрес") or "").strip()
+        city = (k.get("город") or "").strip()
+        if not addr:
+            self.set_status("Сначала выберите вакансию")
+            return
+        q = addr if (city and city.lower() in addr.lower()) else (f"{city}, {addr}" if city else addr)
+        enc = urllib.parse.quote(q)
+        url = (f"https://2gis.ru/search/{enc}" if which == "2gis" else f"https://yandex.ru/maps/?text={enc}")
+        try:
+            webbrowser.open(url)
+            self.set_status(f"Открываю в {'2ГИС' if which == '2gis' else 'Яндекс.Картах'}: {q[:70]}")
+        except Exception:
+            log("Не удалось открыть карту", exc=True)
+            self.set_status("Не удалось открыть браузер")
+
+    def open_district_report(self):
+        """Журнал -> «Где не определился район»: адреса без района и почему (по причинам)."""
+        w = getattr(self, "_dist_win", None)
+        try:
+            if w is not None and w.winfo_exists():
+                w.deiconify()
+                w.lift()
+                w._refill()
+                return
+        except Exception:
+            pass
+        t = self.t
+        w = self._dist_win = tk.Toplevel(self.root)
+        w.title("Где не определился район — " + APP_NAME)
+        w.geometry("860x620+120+90")
+        w.configure(bg=t["bg"])
+        bar = ttk.Frame(w, padding=(10, 10, 10, 6))
+        bar.pack(fill="x")
+        fr = ttk.Frame(w, padding=(10, 0, 10, 10))
+        fr.pack(fill="both", expand=True)
+        text = tk.Text(fr, wrap="word", relief="flat", bd=0, bg=t["field"], fg=t["fg"],
+                       font=("Segoe UI", 10), padx=12, pady=10)
+        sb = ttk.Scrollbar(fr, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=sb.set, state="disabled")
+        text.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        def build():
+            try:
+                items = self._geo_bulk_items()
+            except Exception:
+                log("Не удалось собрать список адресов для районов", exc=True)
+                return "Не удалось собрать список — подробности в журнале."
+            nodiv = cities_without_districts()
+            groups = {"wait": [], "nofind": [], "nodistr": [], "partial": [], "nodiv": []}
+            ok = 0
+            for key, addr, city in items:
+                res = _DISTRICTS.get(key)
+                if isinstance(res, dict) and district_display(res):
+                    ok += 1
+                elif key.split("|", 1)[0] in nodiv:
+                    groups["nodiv"].append((city, addr))
+                elif not isinstance(res, dict):
+                    groups["wait"].append((city, addr))
+                elif res.get("p"):
+                    groups["partial"].append((city, addr))
+                elif res.get("loc"):
+                    groups["nodistr"].append((city, addr))
+                else:
+                    groups["nofind"].append((city, addr))
+            titles = (
+                ("wait", "ЖДУТ ПРОВЕРКИ (ещё не проверялись или не было связи)"),
+                ("partial", "ПРОВЕРЕНЫ НЕ ПОЛНОСТЬЮ (один из геокодеров не отвечал) — перепроверю сам через сутки"),
+                ("nofind", "ГЕОКОДЕР НЕ НАШЁЛ АДРЕС (проверьте, как он записан в таблице)"),
+                ("nodistr", "АДРЕС НАЙДЕН, НО В КАРТАХ У НЕГО НЕТ РАЙОНА (можно задать вручную)"),
+                ("nodiv", "ГОРОД БЕЗ ДЕЛЕНИЯ НА РАЙОНЫ (так и должно быть)"))
+            out = [f"Адресов: {len(items)} · район определён: {ok}", ""]
+            for g, title in titles:
+                lst = groups[g]
+                if not lst:
+                    continue
+                out.append(f"{title}: {len(lst)}")
+                by_city = {}
+                for city, addr in lst:
+                    by_city.setdefault(city or "—", []).append(addr)
+                for city, addrs in sorted(by_city.items(), key=lambda x: -len(x[1])):
+                    out.append(f"  {city} ({len(addrs)}):")
+                    out += [f"    — {a}" for a in addrs[:25]]
+                    if len(addrs) > 25:
+                        out.append(f"    … и ещё {len(addrs) - 25}")
+                out.append("")
+            out.append("Свой район можно задать в файле districts_manual.txt (кнопка «Ручные районы»).")
+            return "\n".join(out)
+
+        def refill():
+            text.configure(state="normal")
+            text.delete("1.0", "end")
+            text.insert("1.0", build())
+            text.configure(state="disabled")
+        w._refill = refill
+
+        def recheck():
+            n = 0
+            for key, res in list(_DISTRICTS.items()):
+                if isinstance(res, dict) and not (res.get("d") or res.get("s")) and not res.get("m"):
+                    _DISTRICTS.pop(key, None)
+                    n += 1
+            save_districts()
+            self._geo_bulk_start()
+            self.set_status(f"Перепроверяю районы: сброшено «не найдено»: {n}")
+            w.after(1500, refill)
+
+        def manual():
+            try:
+                if not os.path.exists(MANUAL_DISTRICTS_FILE):
+                    with open(MANUAL_DISTRICTS_FILE, "w", encoding="utf-8") as f:
+                        f.write(MANUAL_TEMPLATE)
+                os.startfile(MANUAL_DISTRICTS_FILE)
+            except Exception:
+                log("Не удалось открыть districts_manual.txt", exc=True)
+                messagebox.showinfo("Ручные районы", "Файл: " + MANUAL_DISTRICTS_FILE, parent=w)
+
+        def copy_all():
+            w.clipboard_clear()
+            w.clipboard_append(text.get("1.0", "end").strip())
+        ttk.Button(bar, text="Обновить", style="Accent.TButton", command=refill).pack(side="left")
+        ttk.Button(bar, text="Перепроверить сейчас", command=recheck).pack(side="left", padx=8)
+        ttk.Button(bar, text="Ручные районы", command=manual).pack(side="left")
+        ttk.Button(bar, text="Копировать", command=copy_all).pack(side="left", padx=8)
+        refill()
+
     def open_summary(self):
         w = getattr(self, "_sum_win", None)
         try:
@@ -5450,6 +5843,7 @@ class App:
         ttk.Button(bar, text="Где нет ставки (по адресам)", style="Accent.TButton",
                    command=self.audit_rates).pack(side="left")
         ttk.Button(bar, text="Сводка по базе", command=self.open_summary).pack(side="left", padx=8)
+        ttk.Button(bar, text="Где нет района", command=self.open_district_report).pack(side="left")
         ttk.Button(bar, text="Диагностика сети", command=run_diag).pack(side="left")
         ttk.Button(bar, text="Копировать всё", command=copy_all).pack(side="left", padx=8)
         ttk.Button(bar, text="Открыть папку", command=open_folder).pack(side="left")
@@ -5535,13 +5929,19 @@ class App:
         log("Загрузка: старт")
         errors = []
         seen_new, fresh_n = None, 0
+        used_saved = False
         try:
             self._refresh_network()
+            if not NET["effective"] and not HOST_OVERRIDES and not _GOOD_IPS:
+                used_saved = load_saved_ips()
             if not NET["effective"] and not HOST_OVERRIDES and (not _GOOD_IPS
                                          or time.monotonic() - _LAST_PROBE > 900):
                 self._progress("проверяю, какие адреса Google отвечают…")
                 probe_google_ips()
+                save_ips()
             if self.service is None:
+                global LOGIN_HOOK
+                LOGIN_HOOK = self._progress
                 t_auth = time.monotonic()
                 self.service = get_service()
                 log(f"Авторизация и создание клиента: {time.monotonic() - t_auth:.1f} с")
@@ -5568,9 +5968,15 @@ class App:
                     seen_new = None
             if not errors:
                 save_cache(records)
+            if used_saved:                                # в фоне обновляем список рабочих адресов
+                threading.Thread(target=lambda: (probe_google_ips(), save_ips()), daemon=True).start()
         except Exception as e:
             log(f"ОШИБКА ЗАГРУЗКИ: {e}", exc=True)
             _GOOD_IPS.clear()          # в следующий раз проверим адреса заново
+            forget_saved_ips()
+            if used_saved and not getattr(self, "_ips_retry", False):
+                self._ips_retry = True                 # сохранённые адреса не подошли — один раз сразу повторяем с проверкой
+                self.root.after(2500, lambda: self.reload(auto=True))
             msg = str(e)[:100]
             self.set_status("Ошибка: " + msg)
             self.root.after(0, lambda: self._finish_load(msg))
@@ -5955,6 +6361,11 @@ class App:
         except Exception:
             log("ОШИБКА списка адресов для районов", exc=True)
             return
+        try:
+            if apply_manual_districts(items):
+                save_districts()
+        except Exception:
+            log("ОШИБКА ручных районов", exc=True)
         self._geo_total = len(items)
         self._geo_keys = {it[0] for it in items}
         self._geo_enqueue(items)
@@ -8780,7 +9191,7 @@ class App:
         bar = ttk.Frame(w, padding=(10, 10, 10, 6))
         bar.pack(fill="x")
         txt = tk.Text(w, wrap="word", bg=self.t["field"], fg=self.t["fg"], relief="flat",
-                      insertbackground="#ffffff", font=("Consolas", 10), padx=10, pady=8)
+                      insertbackground=self.t["fg"], font=("Consolas", 10), padx=10, pady=8)
 
         def copy_all():
             w.clipboard_clear()
