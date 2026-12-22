@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.22.1524"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.0216"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3209,12 +3209,29 @@ def _extract_vacancy_raw(rec):
 _EV_CACHE = {}
 
 
+_TOWN_RE = re.compile(r"(?:^|,)\s*(?i:г\.о\.|г\.|г |город |пгт\.?|р\.п\.|с\.п\.|пос\.|пос[её]лок |село |с\.|п\.|станица )\s*"
+                      r"([А-ЯЁ][а-яё]+(?:-[А-Яа-яЁё]+)*(?: [А-ЯЁ][а-яё]+)?)")
+
+
+def other_town(addr, city):
+    """Город из адреса («г. Березники»), если он не тот, что в колонке «Город» («Пермь»)."""
+    m = _TOWN_RE.search(addr or "")
+    a, b = norm(m.group(1) if m else ""), norm(city or "")
+    if not a or not b or is_region_name(b):
+        return ""
+    names = [b] + [norm(x) for x in CITY_ALIASES.get(b, [])]
+    return "" if any(a.startswith(x) or x.startswith(a) for x in names) else m.group(1)
+
+
 def _ev_entry(rec):
     """(rec, поля вакансии, нормализованные поля) — считается один раз на строку базы.
     Поиск по тысячам строк раньше заново разбирал каждую строку при каждом нажатии клавиши."""
     ent = _EV_CACHE.get(id(rec))
     if ent is None or ent[0] is not rec:
         k = _extract_vacancy_raw(rec)
+        k["др_город"] = other_town(k.get("адрес", ""), k.get("город", ""))
+        if k["др_город"]:
+            k["нп"] = f"⚠ {k['др_город']}, а не {k.get('город', '')}!"
         addr, city = norm(k.get("адрес", "")), norm(k.get("город", ""))
         job = norm(k.get("должность", ""))
         usl = norm(k.get("услуга", ""))
@@ -3451,7 +3468,8 @@ class App:
                      self.payout_online, self.payout_cooper):
             var_.trace_add("write", self._on_payout_soon)
         UI["pad"] = PAD_CHOICES.get(self.ui_pad.get(), 0.55)
-        UI["dense"] = bool(self.dense.get())
+        self._wide = root.winfo_screenheight() < 850 and root.winfo_screenwidth() >= 1200     # ноутбук
+        UI["dense"] = bool(self.dense.get()) or self._wide
 
         root.title(APP_NAME)
         _w, _h = preset_size(root, self.win_preset.get())
@@ -3627,7 +3645,7 @@ class App:
         self._build_leads_view()
 
         # ----- три блока в одной панели: границы между ними можно тянуть мышью -----
-        pw = self.pw = ttk.PanedWindow(root, orient="vertical")
+        pw = self.pw = ttk.PanedWindow(root, orient="horizontal" if self._wide else "vertical")
         pw.grid(row=2, column=0, sticky="nsew", padx=8, pady=(8, 0))
 
         # 1. адреса / вакансии
@@ -3809,6 +3827,9 @@ class App:
         if self._win_state == "zoomed":
             root.after(150, lambda: root.state("zoomed"))
         root.after(600, self._restore_sash)
+        if self._wide:
+            root.after(150, lambda: root.state("zoomed"))
+            root.after(900, lambda: self.pw.sashpos(0, int(self.pw.winfo_width() * 0.55)))
         root.after(20, self._startup_load)            # окно уже на экране; сохранённая база и вход в Google — следом
         self.root.after(1000, self._tick)
 
@@ -4910,7 +4931,7 @@ class App:
                 self._win_state = "normal"
                 self._win_geom = self.root.geometry()
             h = self.pw.winfo_height()
-            if h > 150 and len(self.pw.panes()) == 2:
+            if not self._wide and h > 150 and len(self.pw.panes()) == 2:
                 self._sash_ratio = round(self.pw.sashpos(0) / h, 4)
         except (tk.TclError, AttributeError):
             pass
@@ -4918,7 +4939,7 @@ class App:
     def _restore_sash(self):
         try:
             h = self.pw.winfo_height()
-            if self._sash_ratio and h > 150 and len(self.pw.panes()) == 2:
+            if not self._wide and self._sash_ratio and h > 150 and len(self.pw.panes()) == 2:
                 self.pw.sashpos(0, int(h * self._sash_ratio))
         except (tk.TclError, AttributeError):
             pass
@@ -4937,12 +4958,12 @@ class App:
         когда-то утащили вверх, возвращаем его (нижние блоки при этом прокручиваются)."""
         self._sash_fix_id = None
         try:
-            if len(self.pw.panes()) != 2:
+            if self._wide or len(self.pw.panes()) != 2:
                 return
             h = self.pw.winfo_height()
             if h < 150:
                 return
-            need = min(self.pane1.winfo_reqheight(), int(h * 0.62))
+            need = min(self.pane1.winfo_reqheight(), int(h * 0.45))
             if self.pw.sashpos(0) < need - 4:
                 self.pw.sashpos(0, need)
         except (tk.TclError, AttributeError):
@@ -5238,7 +5259,7 @@ class App:
         # шрифт / размер кнопок: пересобираем стили и масштаб
         UI["font"] = max(0.5, min(1.5, int(self.ui_font.get()) / 100))
         UI["pad"] = PAD_CHOICES.get(self.ui_pad.get(), 0.55)
-        UI["dense"] = bool(self.dense.get())
+        UI["dense"] = bool(self.dense.get()) or self._wide
         self.on_theme_change()
         self._apply_density()
 
@@ -6333,7 +6354,7 @@ class App:
 
     def _geo_item(self, k):
         addr = (k.get("адрес") or "").strip()
-        city = (k.get("город") or "").strip()
+        city = (k.get("др_город") or k.get("город") or "").strip()
         if not addr or not city:
             return None
         return (_geo_key(norm(city), norm(addr)), addr, city)
@@ -6343,6 +6364,8 @@ class App:
         return _DISTRICTS.get(it[0]) if it else None
 
     def _city_cell(self, k):
+        if k.get("др_город"):
+            return "⚠ " + k["др_город"]
         city = (k.get("город") or "")[:20]
         short = district_short(self._district_of(k))
         return f"{city} · {short}" if short else city
@@ -7559,6 +7582,8 @@ class App:
                 # слово в названии района
                 score += sum(8 for w in wuse if w in dtext)
 
+                if k.get("др_город") and not any(w in norm(k["др_город"]) for w in words):
+                    score -= 500000                     # адрес из другого города — ниже своих
                 scored.append((score - 1000000 if gray else score + (2000000 if tk_exact else 0), rec))      # серые — всегда ниже актуальных
             if scored:
                 break
@@ -9296,6 +9321,8 @@ class App:
 
     def copy(self, field):
         val = self._key.get(field, "")
+        if field == "город":
+            val = self._key.get("др_город") or val
         if field == "комментарий" and not (val or "").strip():
             val = COMMENT_FALLBACK
         if field == "доп_инфо" and not (val or "").strip() and self._key:
@@ -9341,7 +9368,7 @@ class App:
         if k.get("адрес"):
             parts.append(f"Адрес: {k['адрес']}")
         if k.get("город"):
-            parts.append(f"Город: {k['город']}")
+            parts.append(f"Город: {k.get('др_город') or k['город']}")
         if k.get("тк"):
             parts.append(f"Номер ТК: {k['тк']}")
         if k.get("дивизион"):
