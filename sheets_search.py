@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.0256"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.0301"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -393,10 +393,12 @@ def preset_size(root, name):
     except Exception:
         sw, sh = 1280, 900
     if name == AUTO_PRESET or not w:
-        # Авто занимает доступную рабочую область, чтобы боковые панели не сжимались.
-        w, h = sw - 30, sh - 95
-    elif name == "Среднее (640×860)" and sw >= 1200 and sh <= 900:
-        # На ноутбуках 1366×768 окно 640 px шириной ломает горизонтальную компоновку.
+        # На обычных мониторах сохраняем прежний компактный размер окна.
+        # На низком экране ноутбука используем всю доступную область.
+        w, h = (sw - 30, sh - 95) if sh < 850 else ((780, 1000) if sh >= 1150 else (640, 860))
+    elif name == "Среднее (640×860)" and sw >= 1200 and sh < 850:
+        # Для ноутбука с небольшой высотой экрана разворачиваем окно,
+        # чтобы горизонтально разделённые панели не оказались тесными.
         w, h = sw - 30, sh - 95
     return screen_fit(root, w, h)
 BASE_W, BASE_H = 640, 860         # при таком размере шрифт 100%, дальше масштабируется
@@ -3635,9 +3637,9 @@ class App:
                      self.payout_online, self.payout_cooper):
             var_.trace_add("write", self._on_payout_soon)
         UI["pad"] = PAD_CHOICES.get(self.ui_pad.get(), 0.55)
-        # На 1366×768 нельзя располагать вакансии и карточку рядом: каждая часть становится слишком узкой.
-        # Горизонтальная компоновка включается только на больших мониторах.
-        self._wide = root.winfo_screenwidth() >= 1200 and root.winfo_screenheight() >= 700
+        # Два режима: ноутбуки с небольшой высотой — разделённая горизонтальная компоновка;
+        # обычные мониторы — прежний компактный интерфейс.
+        self._wide = root.winfo_screenheight() < 850 and root.winfo_screenwidth() >= 1200
         UI["dense"] = bool(self.dense.get()) or self._wide
 
         root.title(APP_NAME)
@@ -3650,7 +3652,7 @@ class App:
 
         # ----- верхняя панель (компактная) -----
         root.minsize(min(520, max(420, root.winfo_screenwidth() - 30)),
-                     min(560, max(420, root.winfo_screenheight() - 120)))
+                     min(600, max(420, root.winfo_screenheight() - 120)))
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)      # вся высота — у блока со списками
 
