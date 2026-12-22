@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.0323"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.0328"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -5258,39 +5258,79 @@ class App:
         self._apply_wallpaper()
 
     def _apply_wallpaper(self):
-        """Рисует полупрозрачные обои под основными виджетами окна."""
+        """Показывает обои в корневом окне и под крупными рабочими панелями."""
         path = self.wallpaper_path.get().strip()
+        targets = [self.root]
+        # Отдельные фоновые слои внутри панелей нужны потому, что дочерние
+        # Tk/ttk-виджеты перекрывают фон корневого окна целиком.
+        for name in ("pane1", "pane2", "pane3"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                targets.append(widget)
         if not path:
-            lbl = getattr(self, "_wallpaper_label", None)
-            if lbl:
-                lbl.place_forget()
+            for lbl in getattr(self, "_wallpaper_labels", {}).values():
+                try:
+                    if lbl.winfo_exists():
+                        lbl.place_forget()
+                except Exception:
+                    pass
             self._wallpaper_photo = None
+            self._wallpaper_photos = {}
             return
         try:
             from PIL import Image, ImageTk
             if not os.path.isfile(path):
                 raise OSError("Файл обоев не найден")
-            w, h = max(1, self.root.winfo_width()), max(1, self.root.winfo_height())
-            im = Image.open(path).convert("RGBA")
+            rw, rh = max(1, self.root.winfo_width()), max(1, self.root.winfo_height())
+            source = Image.open(path).convert("RGBA")
             if self.wallpaper_fit.get() == "Вписать":
-                im.thumbnail((w, h), Image.Resampling.LANCZOS)
-                canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                canvas.alpha_composite(im, ((w-im.width)//2, (h-im.height)//2))
-                im = canvas
+                source.thumbnail((rw, rh), Image.Resampling.LANCZOS)
+                base = Image.new("RGBA", (rw, rh), (0, 0, 0, 0))
+                base.alpha_composite(source, ((rw-source.width)//2, (rh-source.height)//2))
             else:
-                ratio = max(w / im.width, h / im.height)
-                nw, nh = max(w, round(im.width*ratio)), max(h, round(im.height*ratio))
-                im = im.resize((nw, nh), Image.Resampling.LANCZOS)
-                x, y = (nw-w)//2, (nh-h)//2
-                im = im.crop((x, y, x+w, y+h))
-            alpha = im.getchannel("A").point(lambda a: int(a * self.wallpaper_opacity.get() / 100))
-            im.putalpha(alpha)
-            self._wallpaper_photo = ImageTk.PhotoImage(im)
-            if not hasattr(self, "_wallpaper_label") or not self._wallpaper_label.winfo_exists():
-                self._wallpaper_label = tk.Label(self.root, bd=0, highlightthickness=0)
-            self._wallpaper_label.configure(image=self._wallpaper_photo)
-            self._wallpaper_label.place(x=0, y=0, relwidth=1, relheight=1)
-            self._wallpaper_label.lower()
+                ratio = max(rw / source.width, rh / source.height)
+                nw, nh = max(rw, round(source.width*ratio)), max(rh, round(source.height*ratio))
+                source = source.resize((nw, nh), Image.Resampling.LANCZOS)
+                x, y = (nw-rw)//2, (nh-rh)//2
+                base = source.crop((x, y, x+rw, y+rh))
+            alpha = base.getchannel("A").point(lambda a: int(a * max(0, min(100, self.wallpaper_opacity.get())) / 100))
+            base.putalpha(alpha)
+
+            labels = getattr(self, "_wallpaper_labels", {})
+            photos = {}
+            for index, parent in enumerate(targets):
+                try:
+                    if not parent.winfo_exists():
+                        continue
+                    parent.update_idletasks()
+                    if parent is self.root:
+                        px, py, pw, ph = 0, 0, rw, rh
+                    else:
+                        px = parent.winfo_rootx() - self.root.winfo_rootx()
+                        py = parent.winfo_rooty() - self.root.winfo_rooty()
+                        pw, ph = max(1, parent.winfo_width()), max(1, parent.winfo_height())
+                    crop = base.crop((max(0, px), max(0, py), min(rw, px+pw), min(rh, py+ph)))
+                    if crop.width != pw or crop.height != ph:
+                        fitted = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+                        if crop.width and crop.height:
+                            fitted.alpha_composite(crop, (max(0, -px), max(0, -py)))
+                        crop = fitted
+                    photo = ImageTk.PhotoImage(crop)
+                    key = str(index)
+                    label = labels.get(key)
+                    if label is None or not label.winfo_exists() or label.master is not parent:
+                        label = tk.Label(parent, bd=0, highlightthickness=0, image=photo)
+                        labels[key] = label
+                    else:
+                        label.configure(image=photo)
+                    label.place(x=0, y=0, relwidth=1, relheight=1)
+                    label.lower()
+                    photos[key] = photo
+                except Exception:
+                    continue
+            self._wallpaper_labels = labels
+            self._wallpaper_photos = photos
+            self._wallpaper_photo = photos.get("0")
         except Exception as exc:
             try:
                 messagebox.showwarning("Обои", f"Не удалось применить изображение.\n{exc}", parent=self.root)
