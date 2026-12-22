@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.22.1047"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.22.1521"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -371,8 +371,30 @@ PAD_CHOICES = {"Компактные": 0.55, "Обычные": 1.0, "Крупн�
 # Расстояние между строками «Ключевых полей» (пикселей при масштабе 100%)
 KEYGAP_CHOICES = {"Плотно": 0, "Компактно": 1, "Обычно": 3, "Свободно": 5}
 FONT_CHOICES = [70, 80, 90, 100, 110, 120, 130]
-WIN_PRESETS = {"Маленькое (520×700)": (520, 700), "Среднее (640×860)": (640, 860),
-               "Большое (780×1000)": (780, 1000)}
+WIN_PRESETS = {"Авто (под размер экрана)": (0, 0), "Маленькое (520×700)": (520, 700),
+               "Среднее (640×860)": (640, 860), "Большое (780×1000)": (780, 1000)}
+AUTO_PRESET = "Авто (под размер экрана)"
+
+
+def screen_fit(root, w, h):
+    """Размер окна, который помещается на экране (с запасом под заголовок окна и панель задач).
+    На ноутбуках с масштабом 125–150% логическая высота экрана ~700 пикселей — окно 860 туда не влезает."""
+    try:
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    except Exception:
+        return w, h
+    return max(420, min(w, sw - 30)), max(420, min(h, sh - 95))
+
+
+def preset_size(root, name):
+    w, h = WIN_PRESETS.get(name, (640, 860))
+    if name == AUTO_PRESET or not w:
+        try:
+            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        except Exception:
+            sw, sh = 1280, 900
+        w, h = (780, 1000) if sh >= 1150 else ((640, 860) if sh >= 940 else (560, max(520, sh - 95)))
+    return screen_fit(root, w, h)
 BASE_W, BASE_H = 640, 860         # при таком размере шрифт 100%, дальше масштабируется
 TREE_ROW = 32                     # высота строки списков при масштабе 100%
 
@@ -3432,7 +3454,7 @@ class App:
         UI["dense"] = bool(self.dense.get())
 
         root.title(APP_NAME)
-        _w, _h = WIN_PRESETS.get(self.win_preset.get(), (640, 860))
+        _w, _h = preset_size(root, self.win_preset.get())
         root.geometry(self._initial_geometry(_w, _h))
         self.theme_var = tk.StringVar(value=self.theme_name)
         self.t = apply_theme(root, self.theme_var.get())
@@ -3440,7 +3462,7 @@ class App:
         root.columnconfigure(0, weight=1)
 
         # ----- верхняя панель (компактная) -----
-        root.minsize(520, 600)
+        root.minsize(min(520, max(420, root.winfo_screenwidth() - 30)), min(600, max(420, root.winfo_screenheight() - 120)))
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)      # вся высота — у блока со списками
 
@@ -3646,6 +3668,7 @@ class App:
         self._vac_mark_loop()
         self._set_vac_columns(self._mode())      # столбцы под текущую вкладку
         pw.add(pane1, weight=5)
+        pw.bind("<Configure>", self._sash_fix_soon, add="+")
 
         # Ставки и ключевые поля лежат в одном блоке без перетаскиваемого разделителя:
         # высота ставок = числу найденных строк, остальное место занимают ключевые поля.
@@ -3808,7 +3831,10 @@ class App:
                     cfg = json.load(f)
                 self.only_active.set(bool(cfg.get("only_active", True)))
                 self.show_inactive.set(bool(cfg.get("show_inactive", False)))
-                self.dense.set(bool(cfg.get("dense", False)))
+                if "dense" in cfg:
+                    self.dense.set(bool(cfg.get("dense")))
+                else:
+                    self.dense.set(self.root.winfo_screenheight() < 900)      # ноутбук: сразу плотный режим
                 self.inactive_color.set(str(cfg.get("inactive_color", "") or ""))
                 self.topmost.set(bool(cfg.get("topmost", False)))
                 self.theme_name = cfg.get("theme", self.theme_name)
@@ -4864,9 +4890,12 @@ class App:
                 rh = max(self.root.winfo_vrootheight(), self.root.winfo_screenheight())
                 if (400 <= gw <= rw + 40 and 300 <= gh <= rh + 40
                         and rx - gw + 120 <= gx <= rx + rw - 120 and ry <= gy <= ry + rh - 80):
-                    return g
+                    fw, fh = screen_fit(self.root, gw, gh)           # сохранённый размер мог быть с другого монитора
+                    gy2 = max(ry, min(gy, ry + rh - fh - 60))
+                    return f"{fw}x{fh}{'+' if gx >= 0 else '-'}{abs(gx)}{'+' if gy2 >= 0 else '-'}{abs(gy2)}"
             except (ValueError, tk.TclError):
                 pass
+        w, h = screen_fit(self.root, w, h)
         return f"{w}x{h}+20+20"
 
     def _capture_window(self):
@@ -4891,6 +4920,31 @@ class App:
             h = self.pw.winfo_height()
             if self._sash_ratio and h > 150 and len(self.pw.panes()) == 2:
                 self.pw.sashpos(0, int(h * self._sash_ratio))
+        except (tk.TclError, AttributeError):
+            pass
+        self._ensure_list_min()
+
+    def _sash_fix_soon(self, _e=None):
+        if getattr(self, "_sash_fix_id", None):
+            try:
+                self.root.after_cancel(self._sash_fix_id)
+            except Exception:
+                pass
+        self._sash_fix_id = self.root.after(150, self._ensure_list_min)
+
+    def _ensure_list_min(self):
+        """Список вакансий всегда показывает хотя бы 4–5 строк: если окно маленькое или разделитель
+        когда-то утащили вверх, возвращаем его (нижние блоки при этом прокручиваются)."""
+        self._sash_fix_id = None
+        try:
+            if len(self.pw.panes()) != 2:
+                return
+            h = self.pw.winfo_height()
+            if h < 150:
+                return
+            need = min(self.pane1.winfo_reqheight(), int(h * 0.62))
+            if self.pw.sashpos(0) < need - 4:
+                self.pw.sashpos(0, need)
         except (tk.TclError, AttributeError):
             pass
 
@@ -5189,7 +5243,7 @@ class App:
         self._apply_density()
 
     def on_window_preset(self):
-        w_, h_ = WIN_PRESETS.get(self.win_preset.get(), (640, 860))
+        w_, h_ = preset_size(self.root, self.win_preset.get())
         try:
             self.root.state("normal")
         except Exception:
