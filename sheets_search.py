@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.24.0034"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.24.0046"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -527,8 +527,8 @@ JOB_DIVIDER = "— нет по этому адресу —"
 # Именованные шрифты: меняем размер в одном месте — перекрашивается весь интерфейс.
 FONT_SPECS = {
     "App": (10, "normal"), "AppSmall": (9, "normal"), "AppBold": (10, "bold"),
-    "AppHead": (9, "bold"), "AppTree": (11, "normal"), "AppKey": (11, "normal"),
-    "AppKeyBold": (12, "bold"), "AppBrand": (15, "bold"), "AppSearch": (13, "normal"),
+    "AppHead": (9, "bold"), "AppTree": (11, "normal"), "AppKey": (10, "normal"),
+    "AppKeyBold": (10, "bold"), "AppBrand": (15, "bold"), "AppSearch": (13, "normal"),
 }
 
 
@@ -4064,6 +4064,10 @@ class App:
         self._set_vac_columns(self._mode())      # столбцы под текущую вкладку
         pw.add(pane1, weight=5)
         pw.bind("<Configure>", self._sash_fix_soon, add="+")
+        self._sash_drag = False
+        pane1.bind("<Configure>", self._sash_fix_soon, add="+")
+        pw.bind("<ButtonPress-1>", self._sash_press, add="+")
+        pw.bind("<ButtonRelease-1>", self._sash_release, add="+")
 
         # Ставки и ключевые поля лежат в одном блоке без перетаскиваемого разделителя:
         # высота ставок = числу найденных строк, остальное место занимают ключевые поля.
@@ -4149,7 +4153,7 @@ class App:
                                 style="KeyTitle.TLabel", cursor="hand2")
                 ttl.grid(row=i, column=0, sticky="nw", padx=(2, 4), pady=gap0)
                 lbl = ttk.Label(parent_, text="—", anchor="w", wraplength=200, justify="left",
-                                style="KeyBold.TLabel" if key in ("адрес", "ставка") else "Key.TLabel",
+                                style="KeyBold.TLabel" if key == "ставка" else "Key.TLabel",
                                 cursor="hand2")
                 lbl.grid(row=i, column=1, sticky="ew", pady=gap0)
                 self.key_labels[key] = lbl
@@ -5388,19 +5392,10 @@ class App:
             else:
                 self._win_state = "normal"
                 self._win_geom = self.root.geometry()
-            h = self.pw.winfo_height()
-            if not self._wide and h > 150 and len(self.pw.panes()) == 2:
-                self._sash_ratio = round(self.pw.sashpos(0) / h, 4)
         except (tk.TclError, AttributeError):
             pass
 
     def _restore_sash(self):
-        try:
-            h = self.pw.winfo_height()
-            if not self._wide and self._sash_ratio and h > 150 and len(self.pw.panes()) == 2:
-                self.pw.sashpos(0, int(h * self._sash_ratio))
-        except (tk.TclError, AttributeError):
-            pass
         self._ensure_list_min()
 
     def _sash_fix_soon(self, _e=None):
@@ -5412,18 +5407,31 @@ class App:
         self._sash_fix_id = self.root.after(150, self._ensure_list_min)
 
     def _ensure_list_min(self):
-        """Список вакансий всегда показывает хотя бы 4–5 строк: если окно маленькое или разделитель
-        когда-то утащили вверх, возвращаем его (нижние блоки при этом прокручиваются)."""
+        """Высота списка вакансий — постоянная доля высоты окна. Вкладки, поиск и число ставок
+        её не меняют; изменить можно только мышью за разделитель или размером окна."""
         self._sash_fix_id = None
         try:
-            if self._wide or len(self.pw.panes()) != 2:
+            if self._wide or self._sash_drag or len(self.pw.panes()) != 2:
                 return
-            h = self.pw.winfo_height()
+            h, win = self.pw.winfo_height(), self.root.winfo_height()
             if h < 150:
                 return
-            need = min(self.pane1.winfo_reqheight(), int(h * 0.45))
-            if self.pw.sashpos(0) < need - 4:
+            need = int(win * (self._sash_ratio or 0.33))
+            need = max(120, min(need, h - 120))
+            if abs(self.pw.sashpos(0) - need) > 2:
                 self.pw.sashpos(0, need)
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _sash_press(self, _e=None):
+        self._sash_drag = True
+
+    def _sash_release(self, _e=None):
+        self._sash_drag = False
+        try:
+            if not self._wide and len(self.pw.panes()) == 2:
+                self._sash_ratio = round(self.pw.sashpos(0) / max(1, self.root.winfo_height()), 4)
+                self._save_config()
         except (tk.TclError, AttributeError):
             pass
 
@@ -5472,7 +5480,7 @@ class App:
     def _apply_key_spacing(self, sc):
         """Расстояние между строками ключевых полей: от настройки «Вид» (компактные/обычные/
         крупные) и масштаба шрифта — при компактном виде в блок влезает больше строк."""
-        base = 0 if UI.get("dense") else KEYGAP_CHOICES.get(self.key_gap_name.get(), 0)
+        base = KEYGAP_CHOICES.get(self.key_gap_name.get(), 0)
         gap = max(0, round(base * sc))
         self._key_gap = gap
         try:
