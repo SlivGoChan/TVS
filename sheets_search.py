@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.1649"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.2243"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3547,6 +3547,18 @@ def period_level(text):
         return int(m.group(1))
     lv = comment_levels(text or "")
     return lv[0] if lv else 0
+
+
+def limit_picker_age(rec, key):
+    """Лента Онлайн: пикеров (сборщиков заказов) набирают только до 45 лет."""
+    job = norm(key.get("должность", ""))
+    if "онлайн" not in norm(rec.get("sheet", "")) or not ("пикер" in job or "сборщик" in job):
+        return
+    age = (key.get("возраст") or "").strip()
+    nums = [int(n) for n in re.findall(r"\d{1,2}", age)]
+    if len(nums) > 1 and nums[-1] <= 45:      # «18 - 40» в таблице строже — не трогаем
+        return
+    key["возраст"] = f"{age}, до 45 лет" if nums else "до 45 лет"
 
 
 def extract_vacancy(rec):
@@ -8656,6 +8668,7 @@ class App:
         audit = getattr(self, "_audit", False)
         self.current_vac = rec
         self._key = extract_vacancy(rec)
+        limit_picker_age(rec, self._key)
         if not audit:
             ts_ = self._new_ts(rec)
             self._key["новое"] = (f"добавлена {datetime.datetime.fromtimestamp(ts_):%d.%m в %H:%M}"
