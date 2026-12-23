@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.1430"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.1439"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2281,7 +2281,7 @@ def _clean_geo_address(address, city):
     return a
 
 
-GEO_VER = 5                      # новая цепочка провайдеров: старые отрицательные результаты перепроверяются
+GEO_VER = 6                      # новая цепочка провайдеров: старые отрицательные результаты перепроверяются
 GEO_RETRY_SEC = 14 * 24 * 3600   # «не найдено» перепроверяем раз в 2 недели
 _geo_last = [0.0]
 _geo_lock_net = threading.Lock()
@@ -2305,7 +2305,7 @@ def geo_fresh(res, city=""):
     if res.get("d") or res.get("s"):
         # Старые записи районов без поля метро нужно один раз обновить.
         # "mv" ставится только после успешной проверки метро.
-        return "m" in res and bool(res.get("mv"))
+        return "m" in res and res.get("mv") == 2
     ttl = 24 * 3600 if res.get("p") else GEO_RETRY_SEC        # проверено не полностью — перепроверим через сутки
     return res.get("v", 0) >= GEO_VER and time.time() - res.get("t", 0) < ttl
 
@@ -2613,16 +2613,17 @@ out tags;"""
     return {}
 
 
-def _geo_metro_nearby(lat, lon, radius=3000, limit=3):
-    """Ищет ближайшие станции метро OSM. Расстояние — по прямой, не пеший маршрут."""
-    query = f"""[out:json][timeout:20];
+METRO_FILE = os.path.join(BASE, "sheets_search_metro_stations.json")
+METRO_TTL = 30 * 24 * 3600
+_metro = {"list": [], "t": 0, "fail": 0}
+
+
+def _metro_download():
+    """Все станции метро одним запросом: [[название, широта, долгота], ...]."""
+    query = """[out:json][timeout:90];
 (
-  node(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][station=subway];
-  node(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][subway=yes];
-  way(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][station=subway];
-  way(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][subway=yes];
-  relation(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][station=subway];
-  relation(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][subway=yes];
+  nwr[railway=station][station=subway](41,19,70,140);
+  nwr[railway=station][subway=yes](41,19,70,140);
 );
 out center tags;"""
     last_error = None
@@ -2630,35 +2631,66 @@ out center tags;"""
                      "https://overpass.kumi.systems/api/interpreter"):
         try:
             r = requests.post(endpoint, data={"data": query},
-                              headers={"User-Agent": GEO_UA}, timeout=(8, 25))
-            if r.status_code == 429 or r.status_code >= 500:
-                raise RuntimeError(f"Overpass HTTP {r.status_code}")
+                              headers={"User-Agent": GEO_UA}, timeout=(8, 100))
             r.raise_for_status()
-            found = {}
-            for el in (r.json() or {}).get("elements", []):
+            data = r.json() or {}
+            if data.get("remark"):          # сервер оборвал запрос: список неполный
+                raise RuntimeError(data["remark"])
+            res = []
+            for el in data.get("elements", []):
                 tags = el.get("tags") or {}
                 name = (tags.get("name:ru") or tags.get("name") or "").strip()
-                if not name:
-                    continue
-                e_lat = el.get("lat") or (el.get("center") or {}).get("lat")
-                e_lon = el.get("lon") or (el.get("center") or {}).get("lon")
-                try:
-                    e_lat, e_lon = float(e_lat), float(e_lon)
-                except (TypeError, ValueError):
-                    continue
-                p1, p2 = math.radians(float(lat)), math.radians(float(lon))
-                q1, q2 = math.radians(e_lat), math.radians(e_lon)
-                a = math.sin((q1-p1)/2)**2 + math.cos(p1)*math.cos(q1)*math.sin((q2-p2)/2)**2
-                dist = int(round(6371000 * 2 * math.asin(min(1, math.sqrt(a)))))
-                old = found.get(name)
-                if old is None or dist < old["dist"]:
-                    found[name] = {"name": name, "dist": dist}
-            return sorted(found.values(), key=lambda x: x["dist"])[:limit]
+                pos = el if "lat" in el else (el.get("center") or {})
+                if name and "lat" in pos and "lon" in pos:
+                    res.append([name, float(pos["lat"]), float(pos["lon"])])
+            if not res:
+                raise RuntimeError("пустой список станций")
+            return res
         except Exception as exc:
             last_error = exc
-    if last_error:
-        raise last_error
-    return []
+    raise last_error
+
+
+def _metro_stations():
+    if _metro["list"] and time.time() - _metro["t"] < METRO_TTL:
+        return _metro["list"]
+    if not _metro["list"]:
+        try:
+            with open(METRO_FILE, encoding="utf-8") as f:
+                d = json.load(f)
+            _metro["list"], _metro["t"] = d["list"], d["t"]
+            if time.time() - _metro["t"] < METRO_TTL:
+                return _metro["list"]
+        except (OSError, ValueError, KeyError):
+            pass
+    if time.time() - _metro["fail"] >= 300:           # после сбоя повтор не раньше чем через 5 минут
+        try:
+            _metro["list"], _metro["t"] = _metro_download(), time.time()
+            log(f"[метро] загружен список станций: {len(_metro['list'])}")
+            try:
+                with open(METRO_FILE, "w", encoding="utf-8") as f:
+                    json.dump({"t": _metro["t"], "list": _metro["list"]}, f, ensure_ascii=False)
+            except OSError:
+                log("[метро] не удалось сохранить список станций", exc=True)
+        except Exception as exc:
+            _metro["fail"] = time.time()
+            log(f"[метро] список станций не загружен: {type(exc).__name__}: {exc}")
+    if not _metro["list"]:
+        raise RuntimeError("список станций метро пока недоступен")
+    return _metro["list"]
+
+
+def _geo_metro_nearby(lat, lon, radius=3000, limit=3):
+    """Ближайшие станции метро из общего списка. Расстояние по прямой, не пеший маршрут."""
+    p1, p2 = math.radians(float(lat)), math.radians(float(lon))
+    found = {}
+    for name, e_lat, e_lon in _metro_stations():
+        q1, q2 = math.radians(e_lat), math.radians(e_lon)
+        a = math.sin((q1-p1)/2)**2 + math.cos(p1)*math.cos(q1)*math.sin((q2-p2)/2)**2
+        dist = int(round(6371000 * 2 * math.asin(min(1, math.sqrt(a)))))
+        if dist <= radius and (name not in found or dist < found[name]["dist"]):
+            found[name] = {"name": name, "dist": dist}
+    return sorted(found.values(), key=lambda x: x["dist"])[:limit]
 
 
 def geocode_district(address, city, yandex_key="", twogis_key=""):
@@ -2685,7 +2717,7 @@ def geocode_district(address, city, yandex_key="", twogis_key=""):
             if point.get("lat") is not None and point.get("lon") is not None:
                 out["lat"], out["lon"] = float(point["lat"]), float(point["lon"])
                 out["m"] = _geo_metro_nearby(out["lat"], out["lon"])
-            out["mv"] = 1
+            out["mv"] = 2
         except Exception as exc:
             log(f"[метро] «{address[:70]}»: {type(exc).__name__}: {exc}")
             out["m"] = []
@@ -2739,7 +2771,7 @@ def geocode_district(address, city, yandex_key="", twogis_key=""):
         try:
             res["lat"], res["lon"] = float(hit["lat"]), float(hit["lon"])
             res["m"] = _geo_metro_nearby(res["lat"], res["lon"])
-            res["mv"] = 1
+            res["mv"] = 2
         except Exception as exc:
             log(f"[метро] «{address[:70]}»: {type(exc).__name__}: {exc}")
             res["m"] = []
