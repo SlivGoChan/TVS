@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.1439"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.1649"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3470,14 +3470,20 @@ def _extract_vacancy_raw(rec):
         }
     else:  # оффлайн
         tip = by(19)
+        chts, comm = by(9), by(14 if hdr_idx("комментар") is None else hdr_idx("комментар"))
+        # ЧТС пуст и в комментарии нет ни уровня, ни ставки — берём из «Периода действия»
+        if not parse_chts_level(chts) and not comment_levels(comm) and not comment_rate_items(comm):
+            lv = period_level(by(10))
+            if lv:
+                chts = f"{lv}{' ур' if lv <= 5 else ''} (из «Периода действия»)"
         return {
             "тк": tk_num(),
             "дивизион": division(),
             "адрес": by(1),
             "город": by(2),
             "должность": by(5),
-            "чтс": by(9),
-            "чтс_num": parse_chts_level(by(9)),
+            "чтс": chts,
+            "чтс_num": parse_chts_level(chts),
             "тип_тк": tip,
             "тип_тк_n": normalize_tk(tip),
             "график": by(12),
@@ -3532,6 +3538,15 @@ def _ev_entry(rec):
         ent = (rec, k, n)
         _EV_CACHE[id(rec)] = ent
     return ent
+
+
+def period_level(text):
+    """Уровень из колонки «Период действия уровня ЧТС»: «с/з-7», «4 ур по новым правилам»; даты не в счёт."""
+    m = re.search(r"(?<![а-яёa-z])[сc]\s*/\s*з\s*[-–—]?\s*(1[0-5]|[1-9])(?![\d.,/])", text or "", re.I)
+    if m:
+        return int(m.group(1))
+    lv = comment_levels(text or "")
+    return lv[0] if lv else 0
 
 
 def extract_vacancy(rec):
