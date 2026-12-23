@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.2255"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.2304"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -4042,6 +4042,8 @@ class App:
         self._vac_box = [tk.Frame(self.tree_vac, bd=0, highlightthickness=0) for _ in range(4)]
         self._vac_box_last = None
         self.tree_vac.bind("<Button-1>", self._vac_click, add="+")
+        self.tree_vac.bind("<Motion>", self._warn_tip, add="+")
+        self.tree_vac.bind("<Leave>", self._warn_tip_hide, add="+")
         self.tree_vac.bind("<Left>", lambda e: self._vac_shift_col(-1))
         self.tree_vac.bind("<Right>", lambda e: self._vac_shift_col(1))
         self._vac_mark_loop()
@@ -4142,6 +4144,7 @@ class App:
                 # один щелчок по названию или значению — копирует это поле
                 for wdg in (ttl, lbl):
                     wdg.bind("<Button-1>", lambda e, k_=key, t_=title: self._copy_field(k_, t_))
+        self._hide_warn()
         self.key_scroll.canvas.bind("<Configure>", lambda e: self._rewrap_keys(e.width), add="+")
         # правый клик по адресу (в карточке, в списке или на кнопке «Адрес») — открыть на карте, ничего лишнего на экране
         self._addr_menu = tk.Menu(self.root, tearoff=0)
@@ -4193,7 +4196,6 @@ class App:
             root.after(900, lambda: self.pw.sashpos(0, int(self.pw.winfo_width() * 0.55)))
         root.after(20, self._startup_load)            # окно уже на экране; сохранённая база и вход в Google — следом
         self.root.after(1000, self._tick)
-        self._blink_warn()
 
     def _startup_load(self):
         cached = load_cache()
@@ -4392,17 +4394,41 @@ class App:
         self._layout_metro()
         self.search_vacancies()
 
-    def _blink_warn(self):
-        """Строка «Важно» каждые 2 секунды: красный -> обычный цвет текста -> красный."""
-        try:
-            self._warn_red = not getattr(self, "_warn_red", False)
-            # «обычный» берём из стиля: на тёмной теме это белый, на светлой белый было бы не видно
-            color = "#ff4d4d" if self._warn_red else ttk.Style().lookup("Key.TLabel", "foreground")
-            for w in (self.key_labels["предупр"], self.key_titles["предупр"]):
-                w.config(foreground=color)
-        except Exception:
-            pass
-        self.root.after(2000, self._blink_warn)
+    def _hide_warn(self):
+        """Пока вакансия не выбрана, строки «Важно» нет вообще."""
+        if "предупр" in self.key_labels:
+            self.key_labels["предупр"].grid_remove()
+            self.key_titles["предупр"].grid_remove()
+
+    def _warn_tip(self, event):
+        """Подсказка красным при наведении мыши на вакансию в списке."""
+        row = self.tree_vac.identify_row(event.y)
+        words = []
+        if row and self.warn_on.get():
+            try:
+                rec = self.vacancies[int(row)]
+                k = extract_vacancy(rec)
+                limit_picker_age(rec, k)
+                words = vacancy_warnings(k)
+            except (ValueError, IndexError):
+                pass
+        if not words:
+            self._warn_tip_hide()
+            return
+        tip = getattr(self, "_tip", None)
+        if tip is None:
+            tip = self._tip = tk.Label(self.root, bg="#2b1416", fg="#ff4d4d", bd=1, relief="solid",
+                                       padx=6, pady=3, justify="left", font="TkDefaultFont")
+        tip.config(text="⚠ " + "; ".join(words), wraplength=max(200, self.root.winfo_width() - 40))
+        tip.update_idletasks()
+        x = event.x_root - self.root.winfo_rootx() + 14
+        y = event.y_root - self.root.winfo_rooty() + 18
+        tip.place(x=max(0, min(x, self.root.winfo_width() - tip.winfo_reqwidth() - 4)), y=y)
+        tip.lift()
+
+    def _warn_tip_hide(self, event=None):
+        if getattr(self, "_tip", None) is not None:
+            self._tip.place_forget()
 
     def on_warn_toggle(self):
         self._save_config()
@@ -6692,6 +6718,7 @@ class App:
         self.tree_rate.delete(*self.tree_rate.get_children())
         for lbl in self.key_labels.values():
             lbl.config(text="—")
+        self._hide_warn()
 
         self.f_job.set("")
         self.f_city.set("")
@@ -7448,6 +7475,7 @@ class App:
             self.tree_rate.delete(*self.tree_rate.get_children())
             for lbl in self.key_labels.values():
                 lbl.config(text="—")
+            self._hide_warn()
         self.search_vacancies()
         self.entry.focus_set()
 
@@ -8352,6 +8380,7 @@ class App:
             lbl.config(text="—")
             lbl.grid(pady=gap)
             self.key_titles[key].grid(pady=gap)
+        self._hide_warn()
 
     def _cooper_card(self):
         """В Купере вакансий нет — в карточке остаётся одна строка «Выплаты»."""
@@ -8388,7 +8417,8 @@ class App:
             if key == "предупр":
                 val = ("; ".join(vacancy_warnings(self._key))
                        if self.warn_on.get() and self._key else "")
-                lbl.config(style="KeyWarn.TLabel" if val else "Key.TLabel")
+                lbl.config(foreground="#ff4d4d")
+                self.key_titles[key].config(foreground="#ff4d4d")
             if key == "ур_комм":
                 lbl.config(style="KeyWarn.TLabel" if val else "Key.TLabel")
             if key == "доход":
@@ -8406,7 +8436,7 @@ class App:
             val = tidy_text(val)
             lbl.config(text=val if val else "—")
             # пустые необязательные строки прячем — остальное поднимается выше и влезает в окно
-            if key in self._OPT_KEYS and not val and self._key:
+            if key in self._OPT_KEYS and not val and (self._key or key == "предупр"):
                 lbl.grid_remove()
                 self.key_titles[key].grid_remove()
             else:
