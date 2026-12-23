@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.1428"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.1430"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -4124,7 +4124,6 @@ class App:
                 self.inactive_color.set(str(cfg.get("inactive_color", "") or ""))
                 self.topmost.set(bool(cfg.get("topmost", False)))
                 self.theme_name = cfg.get("theme", self.theme_name)
-                self.use_special.set(bool(cfg.get("use_special", False)))
                 self.svc_filter_on.set(bool(cfg.get("svc_filter", False)))
                 if cfg.get("net_mode") in ("auto", "manual", "off"):
                     self.net_mode.set(cfg["net_mode"])
@@ -4199,7 +4198,6 @@ class App:
                     "inactive_color": self.inactive_color.get(),
                     "topmost": self.topmost.get(),
                     "theme": self.theme_var.get(),
-                    "use_special": self.use_special.get(),
                     "svc_filter": self.svc_filter_on.get(),
                     "net_mode": self.net_mode.get(),
                     "net_url": self.net_url.get(),
@@ -5404,10 +5402,6 @@ class App:
                         command=self.on_new_marks_toggle).grid(row=3, column=0, sticky="w", pady=(8, 3))
         ttk.Checkbutton(showf, text="Показывать фильтр «Услуга» в поиске", variable=self.svc_filter_on,
                         command=self.on_svc_filter_toggle).grid(row=4, column=0, sticky="w", pady=3)
-        tarf = ttk.LabelFrame(tab_list, text=" Ставка ", padding=12)
-        tarf.grid(row=1, column=0, sticky="ew", pady=(14, 0))
-        ttk.Checkbutton(tarf, text="Спец. тариф (ставка от администратора)", variable=self.use_special,
-                        command=self.on_special_change).grid(row=0, column=0, sticky="w", pady=3)
 
         # --- Данные ---
         updf = ttk.LabelFrame(tab_data, text=" Обновление базы ", padding=12)
@@ -5565,12 +5559,6 @@ class App:
         self._scale = 0.0
         self._apply_scale()
         self._render_banner()
-
-    def on_special_change(self):
-        # Спец.фильтр включили/выключили — пересчитать ставки.
-        self._save_config()
-        self.on_vac_select()
-        self.root.after(1500, lambda: self._auto_audit_start(force=True))
 
     def on_service_change(self):
         # Включили/выключили услуги проектов — пересчитать ставки.
