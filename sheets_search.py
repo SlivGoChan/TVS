@@ -2,6 +2,7 @@
 import os
 import re
 import json
+import math
 import difflib
 import functools
 import hashlib
@@ -358,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.1413"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.1419"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2280,7 +2281,7 @@ def _clean_geo_address(address, city):
     return a
 
 
-GEO_VER = 4                      # новая цепочка провайдеров: старые отрицательные результаты перепроверяются
+GEO_VER = 5                      # новая цепочка провайдеров: старые отрицательные результаты перепроверяются
 GEO_RETRY_SEC = 14 * 24 * 3600   # «не найдено» перепроверяем раз в 2 недели
 _geo_last = [0.0]
 _geo_lock_net = threading.Lock()
@@ -2303,7 +2304,8 @@ def geo_fresh(res, city=""):
         return False
     if res.get("d") or res.get("s"):
         # Старые записи районов без поля метро нужно один раз обновить.
-        return "m" in res
+        # "mv" ставится только после успешной проверки метро.
+        return "m" in res and bool(res.get("mv"))
     ttl = 24 * 3600 if res.get("p") else GEO_RETRY_SEC        # проверено не полностью — перепроверим через сутки
     return res.get("v", 0) >= GEO_VER and time.time() - res.get("t", 0) < ttl
 
@@ -2683,6 +2685,7 @@ def geocode_district(address, city, yandex_key="", twogis_key=""):
             if point.get("lat") is not None and point.get("lon") is not None:
                 out["lat"], out["lon"] = float(point["lat"]), float(point["lon"])
                 out["m"] = _geo_metro_nearby(out["lat"], out["lon"])
+            out["mv"] = 1
         except Exception as exc:
             log(f"[метро] «{address[:70]}»: {type(exc).__name__}: {exc}")
             out["m"] = []
@@ -2736,6 +2739,7 @@ def geocode_district(address, city, yandex_key="", twogis_key=""):
         try:
             res["lat"], res["lon"] = float(hit["lat"]), float(hit["lon"])
             res["m"] = _geo_metro_nearby(res["lat"], res["lon"])
+            res["mv"] = 1
         except Exception as exc:
             log(f"[метро] «{address[:70]}»: {type(exc).__name__}: {exc}")
             res["m"] = []
@@ -2787,9 +2791,15 @@ def apply_manual_districts(items):
         for rc, ra, district in rules:
             if rc == city_n and (not ra or ra in addr_n):
                 cur = _DISTRICTS.get(key)
-                if not (isinstance(cur, dict) and cur.get("m") and cur.get("d") == district):
-                    _DISTRICTS[key] = {"d": district, "s": "", "t": int(time.time()), "v": GEO_VER,
-                                       "loc": "вручную", "m": 1}
+                if not isinstance(cur, dict):
+                    cur = {}
+                if not (cur.get("loc") == "вручную" and cur.get("d") == district
+                        and isinstance(cur.get("m"), list)):
+                    new = dict(cur, d=district, s="", t=int(time.time()), v=GEO_VER, loc="вручную")
+                    if not isinstance(new.get("m"), list):
+                        new["m"] = []
+                        new.pop("mv", None)
+                    _DISTRICTS[key] = new
                     n += 1
                 break
     return n
@@ -6794,6 +6804,7 @@ class App:
                 self._geo_pending.discard(key)
             fails = 0
             _DISTRICTS[key] = res
+            apply_manual_districts([(key, addr, city)])   # ручной район важнее карт
             done_n += 1
             if done_n % 10 == 0:
                 save_districts()
