@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.1419"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.1425"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2839,7 +2839,7 @@ def district_short(res):
 
 
 def metro_display(res):
-    """Короткий список ближайших станций; расстояние по прямой."""
+    """Короткий список ближайших станций; расстояние по прямой, в километрах."""
     stations = (res or {}).get("m") or []
     parts = []
     for item in stations[:3]:
@@ -2849,7 +2849,7 @@ def metro_display(res):
             dist = int(item.get("dist", 0))
         except (TypeError, ValueError):
             dist = 0
-        suffix = f" — {dist} м" if dist > 0 else ""
+        suffix = f" {max(dist / 1000, 0.1):.1f} км".replace(".", ",") if dist > 0 else ""
         parts.append(str(item["name"]).strip() + suffix)
     return ", ".join(parts)
 
