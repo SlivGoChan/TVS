@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.2304"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.24.0034"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -371,7 +371,7 @@ UI = {"font": 0.9, "pad": 0.55, "dense": False}
 PAD_CHOICES = {"Компактные": 0.55, "Обычные": 1.0, "Крупные": 1.3}
 # Расстояние между строками «Ключевых полей» (пикселей при масштабе 100%)
 KEYGAP_CHOICES = {"Плотно": 0, "Компактно": 1, "Обычно": 3, "Свободно": 5}
-FONT_CHOICES = [70, 80, 90, 100, 110, 120, 130]
+FONT_CHOICES = [70, 80, 90, 100, 110, 120, 130, 140, 150]
 WIN_PRESETS = {"Авто (под размер экрана)": (0, 0), "Маленькое (520×700)": (520, 700),
                "Среднее (640×860)": (640, 860), "Большое (780×1000)": (780, 1000)}
 AUTO_PRESET = "Авто (под размер экрана)"
@@ -403,11 +403,12 @@ def preset_size(root, name):
         w, h = sw - 30, sh - 95
     return screen_fit(root, w, h)
 BASE_W, BASE_H = 640, 860         # при таком размере шрифт 100%, дальше масштабируется
-TREE_ROW = 32                     # высота строки списков при масштабе 100%
 
 
 def tree_row_h():
-    return 22 if UI.get("dense") else TREE_ROW      # плотный режим: строки ниже, на экране больше вакансий
+    # считаем от реальной высоты шрифта: тогда строки не наезжают при масштабе Windows 125–200%
+    line = tkfont.nametofont("AppTree").metrics("linespace")
+    return line + (4 if UI.get("dense") else max(8, line // 2))
 # Папка программы: рядом с .exe (если собрано PyInstaller) или рядом со скриптом.
 # Предпочитаем IPv4: в части сетей IPv6-маршрут «висит», и каждое соединение ждёт таймаут.
 _orig_getaddrinfo = socket.getaddrinfo
@@ -536,15 +537,27 @@ def ensure_fonts(root):
         try:
             tkfont.nametofont(name)
         except tk.TclError:
-            tkfont.Font(root=root, name=name, family=FONT, size=size, weight=weight)
+            # не tkfont.Font(): без сохранённой ссылки Python сразу удаляет такой шрифт
+            root.tk.call("font", "create", name, "-family", FONT, "-size", size, "-weight", weight)
+
+
+# Стандартные шрифты Tk: ими пишутся поля ввода, выпадающие списки, меню и подсказки.
+TK_FONTS = ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkTooltipFont", "TkFixedFont")
+
+
+def sync_tk_fonts():
+    size = tkfont.nametofont("App").cget("size")
+    for name in TK_FONTS:
+        tkfont.nametofont(name).configure(size=size, family="Consolas" if name == "TkFixedFont" else FONT)
 
 
 def scale_fonts(scale):
     for name, (size, _w) in FONT_SPECS.items():
         try:
-            tkfont.nametofont(name).configure(size=max(6, round(size * scale)))
+            tkfont.nametofont(name).configure(size=max(9, round(size * scale)))
         except tk.TclError:
             pass
+    sync_tk_fonts()
 
 THEMES = {
     "Светлая": {
@@ -568,6 +581,7 @@ def apply_theme(root, name):
     # Перекрашивает всё окно. База — clam: цвета работают в обеих темах.
     t = THEMES.get(name, THEMES["Тёмная"])
     ensure_fonts(root)
+    sync_tk_fonts()
     style = ttk.Style(root)
     style.theme_use("clam")
     root.configure(bg=t["bg"])
@@ -4179,7 +4193,7 @@ class App:
         btns.bind("<Configure>", lambda e: self.status.configure(wraplength=max(200, e.width - 20)))
 
         # ----- масштаб шрифта вместе с размером окна -----
-        self._scale = 1.0
+        self._scale = 0.0
         self._rescale_id = None
         root.bind("<Configure>", self._on_root_configure)
 
@@ -5476,13 +5490,14 @@ class App:
         w, h = self.root.winfo_width(), self.root.winfo_height()
         if w < 50 or h < 50:
             return
-        sc = max(0.7, min(1.7, min(w / BASE_W, h / BASE_H))) * UI["font"]
+        dpi = self.root.winfo_fpixels("1i") / 96          # 1.0 при 100%, 1.5 при 150%
+        # маленькое окно больше не уменьшает шрифт ниже выбранного в настройках
+        sc = max(1.0, min(1.7, min(w / (BASE_W * dpi), h / (BASE_H * dpi)))) * UI["font"]
         if abs(sc - self._scale) < 0.02:
             return
         self._scale = sc
         scale_fonts(sc)
-        ttk.Style(self.root).configure("Treeview", rowheight=max(16 if UI.get("dense") else 18,
-                                                                  round(tree_row_h() * sc)))
+        ttk.Style(self.root).configure("Treeview", rowheight=tree_row_h())
         self._apply_key_spacing(sc)
         self.root.after_idle(self._rewrap_keys)
 
@@ -6194,7 +6209,7 @@ class App:
         fr = ttk.Frame(w, padding=(10, 0, 10, 10))
         fr.pack(fill="both", expand=True)
         text = tk.Text(fr, wrap="word", relief="flat", bd=0, bg=t["field"], fg=t["fg"],
-                       font=("Segoe UI", 10), padx=12, pady=10)
+                       font="App", padx=12, pady=10)
         sb = ttk.Scrollbar(fr, orient="vertical", command=text.yview)
         text.configure(yscrollcommand=sb.set, state="disabled")
         text.pack(side="left", fill="both", expand=True)
@@ -6303,7 +6318,7 @@ class App:
         fr = ttk.Frame(w, padding=(10, 0, 10, 10))
         fr.pack(fill="both", expand=True)
         text = tk.Text(fr, wrap="word", relief="flat", bd=0, bg=t["field"], fg=t["fg"],
-                       font=("Segoe UI", 10), padx=12, pady=10)
+                       font="App", padx=12, pady=10)
         sb = ttk.Scrollbar(fr, orient="vertical", command=text.yview)
         text.configure(yscrollcommand=sb.set, state="disabled")
         text.pack(side="left", fill="both", expand=True)
@@ -6373,7 +6388,7 @@ class App:
         fr = ttk.Frame(w, padding=(10, 0, 10, 10))
         fr.pack(fill="both", expand=True)
         text = tk.Text(fr, wrap="none", relief="flat", bd=0, bg=t["field"], fg=t["fg"],
-                       font=("Consolas", 9), padx=8, pady=6)
+                       font="TkFixedFont", padx=8, pady=6)
         sb = ttk.Scrollbar(fr, orient="vertical", command=text.yview)
         text.configure(yscrollcommand=sb.set, state="disabled")
         text.pack(side="left", fill="both", expand=True)
@@ -9747,7 +9762,7 @@ class App:
         bar = ttk.Frame(w, padding=(10, 10, 10, 6))
         bar.pack(fill="x")
         txt = tk.Text(w, wrap="word", bg=self.t["field"], fg=self.t["fg"], relief="flat",
-                      insertbackground=self.t["fg"], font=("Consolas", 10), padx=10, pady=8)
+                      insertbackground=self.t["fg"], font="TkFixedFont", padx=10, pady=8)
 
         def copy_all():
             w.clipboard_clear()
