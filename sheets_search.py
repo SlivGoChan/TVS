@@ -358,7 +358,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.0339"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.1413"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2302,7 +2302,8 @@ def geo_fresh(res, city=""):
     if is_region_name(norm(city)) and "loc" not in res:       # для областей нужен ещё и населённый пункт
         return False
     if res.get("d") or res.get("s"):
-        return True
+        # Старые записи районов без поля метро нужно один раз обновить.
+        return "m" in res
     ttl = 24 * 3600 if res.get("p") else GEO_RETRY_SEC        # проверено не полностью — перепроверим через сутки
     return res.get("v", 0) >= GEO_VER and time.time() - res.get("t", 0) < ttl
 
@@ -2610,6 +2611,54 @@ out tags;"""
     return {}
 
 
+def _geo_metro_nearby(lat, lon, radius=3000, limit=3):
+    """Ищет ближайшие станции метро OSM. Расстояние — по прямой, не пеший маршрут."""
+    query = f"""[out:json][timeout:20];
+(
+  node(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][station=subway];
+  node(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][subway=yes];
+  way(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][station=subway];
+  way(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][subway=yes];
+  relation(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][station=subway];
+  relation(around:{int(radius)},{float(lat)},{float(lon)})[railway=station][subway=yes];
+);
+out center tags;"""
+    last_error = None
+    for endpoint in ("https://overpass-api.de/api/interpreter",
+                     "https://overpass.kumi.systems/api/interpreter"):
+        try:
+            r = requests.post(endpoint, data={"data": query},
+                              headers={"User-Agent": GEO_UA}, timeout=(8, 25))
+            if r.status_code == 429 or r.status_code >= 500:
+                raise RuntimeError(f"Overpass HTTP {r.status_code}")
+            r.raise_for_status()
+            found = {}
+            for el in (r.json() or {}).get("elements", []):
+                tags = el.get("tags") or {}
+                name = (tags.get("name:ru") or tags.get("name") or "").strip()
+                if not name:
+                    continue
+                e_lat = el.get("lat") or (el.get("center") or {}).get("lat")
+                e_lon = el.get("lon") or (el.get("center") or {}).get("lon")
+                try:
+                    e_lat, e_lon = float(e_lat), float(e_lon)
+                except (TypeError, ValueError):
+                    continue
+                p1, p2 = math.radians(float(lat)), math.radians(float(lon))
+                q1, q2 = math.radians(e_lat), math.radians(e_lon)
+                a = math.sin((q1-p1)/2)**2 + math.cos(p1)*math.cos(q1)*math.sin((q2-p2)/2)**2
+                dist = int(round(6371000 * 2 * math.asin(min(1, math.sqrt(a)))))
+                old = found.get(name)
+                if old is None or dist < old["dist"]:
+                    found[name] = {"name": name, "dist": dist}
+            return sorted(found.values(), key=lambda x: x["dist"])[:limit]
+        except Exception as exc:
+            last_error = exc
+    if last_error:
+        raise last_error
+    return []
+
+
 def geocode_district(address, city, yandex_key="", twogis_key=""):
     """Ищет район через OSM/Photon, затем Yandex и 2ГИС. None означает сетевой сбой."""
     city_n = norm(city or "")
@@ -2627,9 +2676,18 @@ def geocode_district(address, city, yandex_key="", twogis_key=""):
         return city_n in disp or disp in city_n or city_n[:max(4, len(city_n)-2)] in disp
 
     def done(res, how):
-        log(f"[районы] «{address[:70]}» -> {res.get('d')!r}/{res.get('s')!r} ({how})")
-        return {"d": res.get("d", ""), "s": res.get("s", ""), "t": int(time.time()),
-                "v": GEO_VER, "loc": res.get("loc") or (hit or {}).get("loc", ""), "src": how}
+        point = res if res.get("lat") is not None and res.get("lon") is not None else (hit or {})
+        out = {"d": res.get("d", ""), "s": res.get("s", ""), "t": int(time.time()),
+               "v": GEO_VER, "loc": res.get("loc") or (hit or {}).get("loc", ""), "src": how, "m": []}
+        try:
+            if point.get("lat") is not None and point.get("lon") is not None:
+                out["lat"], out["lon"] = float(point["lat"]), float(point["lon"])
+                out["m"] = _geo_metro_nearby(out["lat"], out["lon"])
+        except Exception as exc:
+            log(f"[метро] «{address[:70]}»: {type(exc).__name__}: {exc}")
+            out["m"] = []
+        log(f"[районы] «{address[:70]}» -> {out.get('d')!r}/{out.get('s')!r} ({how})")
+        return out
 
     # Только бесплатные открытые источники: Nominatim и Photon.
     providers = [("nominatim", _geo_nominatim_all), ("photon", _geo_photon_all)]
@@ -2674,6 +2732,13 @@ def geocode_district(address, city, yandex_key="", twogis_key=""):
     log(f"[районы] «{address[:70]}»: район не найден (провайдеры: {', '.join(answered)})")
     res = {"d": "", "s": "", "t": int(time.time()), "v": GEO_VER,
            "loc": (hit or {}).get("loc", "")}
+    if hit and hit.get("lat") is not None and hit.get("lon") is not None:
+        try:
+            res["lat"], res["lon"] = float(hit["lat"]), float(hit["lon"])
+            res["m"] = _geo_metro_nearby(res["lat"], res["lon"])
+        except Exception as exc:
+            log(f"[метро] «{address[:70]}»: {type(exc).__name__}: {exc}")
+            res["m"] = []
     # Неудачу считаем предварительной: хотя бы один дополнительный источник не ответил.
     if partial or len(answered) < 3:
         res["p"] = 1
@@ -2761,6 +2826,22 @@ def district_display(res):
 def district_short(res):
     d = district_display(res)
     return re.sub(r"(?i)\s*район\s*", " ", d).strip() if d else ""
+
+
+def metro_display(res):
+    """Короткий список ближайших станций; расстояние по прямой."""
+    stations = (res or {}).get("m") or []
+    parts = []
+    for item in stations[:3]:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        try:
+            dist = int(item.get("dist", 0))
+        except (TypeError, ValueError):
+            dist = 0
+        suffix = f" — {dist} м" if dist > 0 else ""
+        parts.append(str(item["name"]).strip() + suffix)
+    return ", ".join(parts)
 
 
 _DISTRICTS = load_districts()
@@ -3928,7 +4009,7 @@ class App:
         self._key_side = {}
         key_layout = [
             (col_left, "left", 10, [
-                ("адрес", "Адрес"), ("город", "Город"), ("нп", "Нас.пункт"), ("район", "Район"),
+                ("адрес", "Адрес"), ("город", "Город"), ("нп", "Нас.пункт"), ("район", "Район"), ("метро", "Метро"),
                 ("тк", "Номер ТК"), ("дивизион", "Дивизион"), ("тип_тк", "Тип ТК"),
                 ("юрлицо", "Юр. лицо"), ("новое", "Новое")]),
             (col_right, "right", 14, [
@@ -6800,6 +6881,8 @@ class App:
         # район выбранной вакансии мог только что определиться
         if getattr(self, "current_vac", None) is not None and self._key:
             self._key["район"] = self._district_label(self._key)
+            geo_res = self._district_of(self._key)
+            self._key["метро"] = metro_display(geo_res)
             self._refresh_key_labels()
 
     def _geo_done(self):
@@ -8094,7 +8177,7 @@ class App:
         return "\n".join(lines) + (f"\n[в таблице ЧТС: {lvl}]" if items else "")
 
     _OPT_KEYS = {"дивизион", "район", "услуга", "тип_тк", "юрлицо", "чтс", "колво", "ур_комм", "возраст",
-                "доход", "новое", "выплаты", "нп"}
+                "доход", "новое", "выплаты", "нп", "метро"}
 
     def _reshow_key_rows(self):
         """После смены вкладки вернуть все строки карточки (в Купере часть была скрыта), пустыми."""
@@ -8541,6 +8624,7 @@ class App:
         if not audit and self._mode() in ("Оффлайн", "Онлайн", "Дом Лента"):
             self._geo_enqueue([self._geo_item(self._key)], front=True)
             self._key["район"] = self._district_label(self._key)
+            self._key["метро"] = metro_display(self._district_of(self._key))
 
         city = norm(self._key.get("город", ""))
         city_vars = [city] + [norm(a) for a in CITY_ALIASES.get(city, [])]
