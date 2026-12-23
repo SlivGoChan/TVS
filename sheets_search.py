@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.23.2243"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.23.2255"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3561,6 +3561,35 @@ def limit_picker_age(rec, key):
     key["возраст"] = f"{age}, до 45 лет" if nums else "до 45 лет"
 
 
+def vacancy_warnings(k):
+    """Важные ограничения вакансии из возраста, комментария и доп. информации."""
+    t = norm(f"{k.get('комментарий', '')} | {k.get('доп_инфо', '')}")
+    out = []
+    age = norm(k.get("возраст", ""))
+    m = re.search(r"до\s*(\d{2})\s*(?:лет|года|$)", age) or re.search(r"\d{2}\s*[-–]\s*(\d{2})", age)
+    m = m or re.search(r"(?<![а-я])до\s*(\d{2})\s*лет", t)
+    if m:
+        out.append(f"возраст до {m.group(1)} лет")
+    no_exp = re.sub(r"без опыта|опыт[а-я ]{0,20}не (?:требу|обязател|нуж)[а-я]*"
+                    r"|опыт[а-я ]{0,20}(?:желател|приветств)[а-я]*"
+                    r"|(?:желательно|можно) (?:и )?с опытом", " ", t)
+    if not re.search(r"без опыта(?! не)", t) and re.search(r"(?<![а-я])с опытом|опыт[а-я ]{0,25}(?:обязател|требуется|необходим)"
+                 r"|(?:нужен|обязателен|требуется) опыт", no_exp):
+        out.append("нужен опыт")
+    # «мужчина или женщина» и «желательно мужчина» — не ограничение
+    t = re.sub(r"мужчин[а-я]*\s*(?:,|/|или|и)\s*женщин[а-я]*|женщин[а-я]*\s*(?:,|/|или|и)\s*мужчин[а-я]*"
+               r"|желательно\s*[-–:]?\s*(?:мужчин|женщин)[а-я]*", " ", t)
+    man = re.search(r"только мужчин|\(\s*мужчин|-\s*мужчин|нужен мужчина|нужны мужчины", t)
+    woman = re.search(r"только женщин|\(\s*женщин|-\s*женщин|нужна женщина|нужны женщины", t)
+    if man and woman:
+        out.append("есть требования по полу, см. комментарий")
+    elif man:
+        out.append("мужчины (см. комментарий)")
+    elif woman:
+        out.append("женщины (см. комментарий)")
+    return out
+
+
 def extract_vacancy(rec):
     # копия: вызывающие код может менять поля (self._key[...] = ...)
     return dict(_ev_entry(rec)[1])
@@ -3710,6 +3739,9 @@ class App:
         # False — по обычной ставке из таблицы
         self.use_special = tk.BooleanVar(value=False)
         self.svc_filter_on = tk.BooleanVar(value=False)   # показывать фильтр «Услуга» в поиске
+        self.warn_on = tk.BooleanVar(value=False)          # строка «Важно» в подробной информации
+        self.metro_filter_on = tk.BooleanVar(value=False)  # фильтр «Метро» в поиске
+        self.f_metro = tk.StringVar()
         # фильтры проектов (оффлайн): какие услуги разрешены
         self.svc_vars = {name: tk.BooleanVar(value=True) for name in OFFLINE_SERVICES}
         # таблица ставки для каждой услуги (галочка выключена -> считаем "Авто по ЧТС")
@@ -3964,6 +3996,11 @@ class App:
         self.lbl_geo = ttk.Label(filt, text="", style="Muted.TLabel", cursor="hand2")
         self.lbl_geo.grid(row=1, column=5, columnspan=2, sticky="w", pady=(6, 0))
         self.lbl_geo.bind("<Button-1>", self._geo_toggle_pause)      # клик — пауза / продолжить
+        self.f_metro.trace_add("write", self._on_filter_soon)
+        self.lbl_metro = ttk.Label(filt, text="Метро:")
+        self.cb_metro = ttk.Combobox(filt, textvariable=self.f_metro, width=12,
+                                     postcommand=self._fill_metro)
+        self._layout_metro()
         filt.bind("<Configure>", lambda e: self.lbl_geo.configure(wraplength=max(110, int(e.width * 0.28))))
 
         self._build_leads_view()
@@ -4082,7 +4119,7 @@ class App:
                 ("тк", "Номер ТК"), ("дивизион", "Дивизион"), ("тип_тк", "Тип ТК"),
                 ("юрлицо", "Юр. лицо"), ("новое", "Новое")]),
             (col_right, "right", 14, [
-                ("должность", "Должность"), ("услуга", "Услуга"), ("чтс", "Уровень ЧТС"),
+                ("предупр", "⚠ Важно"), ("должность", "Должность"), ("услуга", "Услуга"), ("чтс", "Уровень ЧТС"),
                 ("возраст", "Возраст"), ("колво", "Нужно людей"), ("ставка", "Ставка (авто)"),
                 ("доход", "Доход/мес"), ("выплаты", "Выплаты"), ("ур_комм", "⚠ Ур. в комм.")]),
             (col_wide, "wide", 10, [
@@ -4156,6 +4193,7 @@ class App:
             root.after(900, lambda: self.pw.sashpos(0, int(self.pw.winfo_width() * 0.55)))
         root.after(20, self._startup_load)            # окно уже на экране; сохранённая база и вход в Google — следом
         self.root.after(1000, self._tick)
+        self._blink_warn()
 
     def _startup_load(self):
         cached = load_cache()
@@ -4184,6 +4222,8 @@ class App:
                 self.topmost.set(bool(cfg.get("topmost", False)))
                 self.theme_name = cfg.get("theme", self.theme_name)
                 self.svc_filter_on.set(bool(cfg.get("svc_filter", False)))
+                self.warn_on.set(bool(cfg.get("warn_on", False)))
+                self.metro_filter_on.set(bool(cfg.get("metro_filter", False)))
                 if cfg.get("net_mode") in ("auto", "manual", "off"):
                     self.net_mode.set(cfg["net_mode"])
                 if cfg.get("net_url"):
@@ -4258,6 +4298,8 @@ class App:
                     "topmost": self.topmost.get(),
                     "theme": self.theme_var.get(),
                     "svc_filter": self.svc_filter_on.get(),
+                    "warn_on": self.warn_on.get(),
+                    "metro_filter": self.metro_filter_on.get(),
                     "net_mode": self.net_mode.get(),
                     "net_url": self.net_url.get(),
                     "net_ip": self.net_ip.get(),
@@ -4316,6 +4358,55 @@ class App:
             self.btn_reset.grid(row=0, column=5, columnspan=2, sticky="e")
             if self.f_service.get() != "(все услуги)":
                 self.f_service.set("(все услуги)")
+
+    def _layout_metro(self):
+        if self.metro_filter_on.get():
+            self.lbl_metro.grid(row=2, column=0, sticky="w", pady=(6, 0))
+            self.cb_metro.grid(row=2, column=1, columnspan=3, sticky="ew", padx=(4, 8), pady=(6, 0))
+        else:
+            self.lbl_metro.grid_remove()
+            self.cb_metro.grid_remove()
+            if self.f_metro.get():
+                self.f_metro.set("")
+
+    def _fill_metro(self):
+        """Станции рядом с вакансиями текущей вкладки (и выбранного города)."""
+        mode = self._mode()
+        sheets = set(MODES.get(mode, {}).get("vacancies", []))
+        city = norm(self.f_city.get() or "").strip()
+        city = "" if city.startswith("(") else city
+        names = set()
+        for rec in self.records:
+            if (rec["book"], rec["gid"]) not in sheets:
+                continue
+            nn = _ev_entry(rec)[2]
+            if city and city not in nn["city"]:
+                continue
+            for st in (_DISTRICTS.get(nn["gk"]) or {}).get("m") or []:
+                names.add(st.get("name", ""))
+        names.discard("")
+        self.cb_metro.configure(values=["(любое)"] + sorted(names))
+
+    def on_metro_filter_toggle(self):
+        self._save_config()
+        self._layout_metro()
+        self.search_vacancies()
+
+    def _blink_warn(self):
+        """Строка «Важно» каждые 2 секунды: красный -> обычный цвет текста -> красный."""
+        try:
+            self._warn_red = not getattr(self, "_warn_red", False)
+            # «обычный» берём из стиля: на тёмной теме это белый, на светлой белый было бы не видно
+            color = "#ff4d4d" if self._warn_red else ttk.Style().lookup("Key.TLabel", "foreground")
+            for w in (self.key_labels["предупр"], self.key_titles["предупр"]):
+                w.config(foreground=color)
+        except Exception:
+            pass
+        self.root.after(2000, self._blink_warn)
+
+    def on_warn_toggle(self):
+        self._save_config()
+        self._refresh_key_labels()
 
     def on_svc_filter_toggle(self):
         self._save_config()
@@ -5220,6 +5311,7 @@ class App:
         try:
             self._dist_city = ""
             self.f_dist.set("")
+            self.f_metro.set("")
             self._refresh_districts()
         except AttributeError:
             pass
@@ -5461,6 +5553,10 @@ class App:
                         command=self.on_new_marks_toggle).grid(row=3, column=0, sticky="w", pady=(8, 3))
         ttk.Checkbutton(showf, text="Показывать фильтр «Услуга» в поиске", variable=self.svc_filter_on,
                         command=self.on_svc_filter_toggle).grid(row=4, column=0, sticky="w", pady=3)
+        ttk.Checkbutton(showf, text="Предупреждения по вакансии (возраст, опыт, пол)", variable=self.warn_on,
+                        command=self.on_warn_toggle).grid(row=5, column=0, sticky="w", pady=3)
+        ttk.Checkbutton(showf, text="Показывать фильтр «Метро» в поиске", variable=self.metro_filter_on,
+                        command=self.on_metro_filter_toggle).grid(row=6, column=0, sticky="w", pady=3)
 
         # --- Данные ---
         updf = ttk.LabelFrame(tab_data, text=" Обновление базы ", padding=12)
@@ -7340,6 +7436,7 @@ class App:
         self.f_service.set("(все услуги)")
         self.f_age.set("")
         self.f_dist.set("")
+        self.f_metro.set("")
         self.query.set("")
         self.query_tk.set("")
         if self._mode() != "Купер":
@@ -7786,7 +7883,11 @@ class App:
                     break
         _ds = norm(self.f_dist.get() or "").strip()
         dist_typed = bool(_ds) and not _ds.startswith("(")
+        metro_f = norm(self.f_metro.get() or "").strip()
+        if metro_f.startswith("(") or not self.metro_filter_on.get():
+            metro_f = ""
         if (not words and not job_f and not city_f and not svc_f and not age_on and not dist_typed
+                and not metro_f
                 and not tk_digits and not self._okey_tab()):
             self._update_job_choices(set(), False)
             self.set_status("Введите улицу, город или выберите должность")
@@ -7890,6 +7991,11 @@ class App:
                             and svc_f not in norm(canon_)):
                         continue
 
+                # фильтр по метро: станция есть среди ближайших к адресу
+                if metro_f and not any(metro_f in norm(st.get("name", ""))
+                                       for st in (dres or {}).get("m") or []):
+                    continue
+
                 # фильтр по району (определяется по адресу через карту)
                 if dist_on:
                     if dist_city and city != dist_city:
@@ -7964,6 +8070,8 @@ class App:
             fparts.append("возраст " + ("не указан" if age_empty else age_f))
         if dist_on:
             fparts.append("район")
+        if metro_f:
+            fparts.append("метро")
         ffilt = (" + фильтр: " + "+".join(fparts)) if fparts else ""
         st = f"Найдено: {len(self.vacancies)}{extra}{filt}{ffilt}"
         if scope_city:
@@ -8234,7 +8342,7 @@ class App:
             return ""
         return "\n".join(lines) + (f"\n[в таблице ЧТС: {lvl}]" if items else "")
 
-    _OPT_KEYS = {"дивизион", "район", "услуга", "тип_тк", "юрлицо", "чтс", "колво", "ур_комм", "возраст",
+    _OPT_KEYS = {"предупр", "дивизион", "район", "услуга", "тип_тк", "юрлицо", "чтс", "колво", "ур_комм", "возраст",
                 "доход", "новое", "выплаты", "нп", "метро"}
 
     def _reshow_key_rows(self):
@@ -8277,6 +8385,10 @@ class App:
                 val = COMMENT_FALLBACK
             if key == "доп_инфо" and not (val or "").strip() and self._key:
                 val = self._info_fallback()
+            if key == "предупр":
+                val = ("; ".join(vacancy_warnings(self._key))
+                       if self.warn_on.get() and self._key else "")
+                lbl.config(style="KeyWarn.TLabel" if val else "Key.TLabel")
             if key == "ур_комм":
                 lbl.config(style="KeyWarn.TLabel" if val else "Key.TLabel")
             if key == "доход":
