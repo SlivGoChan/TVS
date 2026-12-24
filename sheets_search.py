@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.24.0046"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.24.2003"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -1238,18 +1238,21 @@ def _update_sheet_status(all_sheets, sec_map, titles, fail_why, book_fail, found
 _SHEET_RECORDS = {}      # (книга, gid) -> (отпечаток данных листа, записи): неизменившиеся листы не пересобираются
 
 
+SKIP_MODES = set()    # вкладки, которые не загружаем
+
+
 def load_all(service, progress=None, errors=None, previous=None):
     # Параллельная загрузка листов. Упавшие листы перезапрашиваются (до 3 попыток), а если
     # лист так и не загрузился — берём его из прошлой загрузки, а не теряем всю базу.
     all_sheets = set()
-    for mode in MODES.values():
+    for mode in [c for m, c in MODES.items() if m not in SKIP_MODES]:
         all_sheets.update(mode["vacancies"])
         all_sheets.update(mode["rates"])
     if errors is None:
         errors = []
     previous = previous or []
     t_all = time.monotonic()
-    books = list(SPREADSHEETS.items())
+    books = [b for b in SPREADSHEETS.items() if b[0] not in SKIP_MODES]
     parallel = _CREDS is not None
     if parallel and not _CREDS.valid:
         try:
@@ -4261,6 +4264,9 @@ class App:
                 self.auto_audit.set(bool(cfg.get("auto_audit", True)))
                 self.income_on.set(bool(cfg.get("income_on", True)))
                 self.payout_on.set(bool(cfg.get("payout_on", True)))
+                SKIP_MODES.clear()
+                if cfg.get("skip_dom"):
+                    SKIP_MODES.add("Дом Лента")
                 for nm_, var_ in (("payout_fast", self.payout_fast), ("payout_slow", self.payout_slow),
                                   ("payout_any", self.payout_any)):
                     if str(cfg.get(nm_) or "").strip():
@@ -4332,7 +4338,7 @@ class App:
                     "income_on": self.income_on.get(),
                     "leads_project": self.leads_project.get(),
                     "update_source": self.update_source.get(), "update_auto": self.update_auto.get(),
-                    "payout_on": self.payout_on.get(), "payout_fast": self.payout_fast.get(),
+                    "payout_on": self.payout_on.get(), "skip_dom": "Дом Лента" in SKIP_MODES, "payout_fast": self.payout_fast.get(),
                     "payout_slow": self.payout_slow.get(), "payout_any": self.payout_any.get(),
                     "payout_tail": self.payout_tail.get(),
                     "payout_online": self.payout_online.get(), "payout_cooper": self.payout_cooper.get(),
@@ -5618,6 +5624,10 @@ class App:
         rv = tk.StringVar(value=cur)
         cbr = ttk.Combobox(updf, textvariable=rv, values=list(ref_labels), state="readonly", width=18)
         cbr.grid(row=0, column=1, sticky="w", padx=(8, 0))
+        skip_dom = tk.BooleanVar(value="Дом Лента" in SKIP_MODES)
+        ttk.Checkbutton(updf, text="Не загружать таблицы «Дом Лента»", variable=skip_dom,
+                        command=lambda: (SKIP_MODES.add if skip_dom.get() else SKIP_MODES.discard)("Дом Лента")
+                        ).grid(row=20, column=0, columnspan=2, sticky="w", pady=3)
 
         def on_ref(_e=None):
             self.refresh_min.set(ref_labels[rv.get()])
