@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.24.2003"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.24.2011"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -1225,6 +1225,10 @@ def _update_sheet_status(all_sheets, sec_map, titles, fail_why, book_fail, found
         had = prev_rows.get((book, gid), 0)
         new[key] = {"book": book, "gid": gid, "title": title, "state": "stale" if had else "error",
                     "rows": had or old.get("rows", 0), "sec": 0, "ts": old.get("ts", 0), "why": why}
+    for book, gid in OFF_SHEETS:
+        key = f"{book}|{gid}"
+        if key in SHEET_STATUS:          # оставляем в списке, чтобы можно было включить обратно
+            new[key] = dict(SHEET_STATUS[key], state="off", sec=0, why="")
     SHEET_STATUS = new
     try:
         tmp = SHEET_STATUS_FILE + ".tmp"
@@ -1239,6 +1243,7 @@ _SHEET_RECORDS = {}      # (книга, gid) -> (отпечаток данных
 
 
 SKIP_MODES = set()    # вкладки, которые не загружаем
+OFF_SHEETS = set()    # (книга, gid): листы, отключённые галочкой в «Состоянии данных»
 
 
 def load_all(service, progress=None, errors=None, previous=None):
@@ -1248,11 +1253,14 @@ def load_all(service, progress=None, errors=None, previous=None):
     for mode in [c for m, c in MODES.items() if m not in SKIP_MODES]:
         all_sheets.update(mode["vacancies"])
         all_sheets.update(mode["rates"])
+    off = all_sheets & OFF_SHEETS
+    all_sheets -= off
     if errors is None:
         errors = []
-    previous = previous or []
+    previous = [r for r in (previous or []) if (r["book"], r["gid"]) not in off]
     t_all = time.monotonic()
-    books = [b for b in SPREADSHEETS.items() if b[0] not in SKIP_MODES]
+    needed = {book for book, _gid in all_sheets}      # книгу без включённых листов не запрашиваем
+    books = [b for b in SPREADSHEETS.items() if b[0] not in SKIP_MODES and b[0] in needed]
     parallel = _CREDS is not None
     if parallel and not _CREDS.valid:
         try:
@@ -4264,6 +4272,11 @@ class App:
                 self.auto_audit.set(bool(cfg.get("auto_audit", True)))
                 self.income_on.set(bool(cfg.get("income_on", True)))
                 self.payout_on.set(bool(cfg.get("payout_on", True)))
+                OFF_SHEETS.clear()
+                for k_ in cfg.get("off_sheets", []):
+                    book_, _, gid_ = str(k_).rpartition("|")
+                    if gid_.isdigit():
+                        OFF_SHEETS.add((book_, int(gid_)))
                 SKIP_MODES.clear()
                 if cfg.get("skip_dom"):
                     SKIP_MODES.add("Дом Лента")
@@ -4338,7 +4351,8 @@ class App:
                     "income_on": self.income_on.get(),
                     "leads_project": self.leads_project.get(),
                     "update_source": self.update_source.get(), "update_auto": self.update_auto.get(),
-                    "payout_on": self.payout_on.get(), "skip_dom": "Дом Лента" in SKIP_MODES, "payout_fast": self.payout_fast.get(),
+                    "payout_on": self.payout_on.get(), "skip_dom": "Дом Лента" in SKIP_MODES,
+                    "off_sheets": sorted(f"{b}|{g}" for b, g in OFF_SHEETS), "payout_fast": self.payout_fast.get(),
                     "payout_slow": self.payout_slow.get(), "payout_any": self.payout_any.get(),
                     "payout_tail": self.payout_tail.get(),
                     "payout_online": self.payout_online.get(), "payout_cooper": self.payout_cooper.get(),
@@ -4850,13 +4864,15 @@ class App:
                 usage.setdefault(sh, []).append(f"{mname}: вакансии")
             for sh in cfg_["rates"]:
                 usage.setdefault(sh, []).append(f"{mname}: ставки")
-        order = {"error": 0, "stale": 1, "ok": 2}
+        order = {"error": 0, "stale": 1, "ok": 2, "wait": 2, "off": 3}
         items = sorted(SHEET_STATUS.values(),
                        key=lambda x: (order.get(x.get("state"), 3), x.get("book", ""), x.get("title", "")))
         out = []
+        self._ds_keys = [(x["book"], x["gid"]) for x in items]
         for x in items:
             st = x.get("state")
-            label = {"ok": "✓ загружен", "stale": "⚠ старые данные", "error": "✕ нет данных"}.get(st, "?")
+            label = {"ok": "☑ загружен", "stale": "☑ ⚠ старые данные", "error": "☑ ✕ нет данных",
+                     "wait": "☑ ждёт обновления", "off": "☐ отключён"}.get(st, "?")
             ts = x.get("ts") or 0
             when = (f"{datetime.datetime.fromtimestamp(ts):%d.%m %H:%M} ({self._ago(ts)})" if ts else "никогда")
             used = "; ".join(usage.get((x["book"], x["gid"]), [])) or "—"
@@ -4892,6 +4908,8 @@ class App:
             tr.column(cid, width=w_, minwidth=40, stretch=st, anchor="w")
         tr.tag_configure("stale", foreground=self.t["warn"])
         tr.tag_configure("error", foreground=self.t["err"])
+        tr.tag_configure("off", foreground="#808080")
+        tr.bind("<Button-1>", self._toggle_sheet)
         vsb = ttk.Scrollbar(fr, orient="vertical", command=tr.yview)
         tr.configure(yscrollcommand=vsb.set)
         tr.grid(row=1, column=0, sticky="nsew")
@@ -4906,6 +4924,23 @@ class App:
         w.bind("<Escape>", lambda e: w.destroy())
         self._refresh_data_state()
         self._data_loop()
+
+    def _toggle_sheet(self, e):
+        """Щелчок по галочке: лист перестаёт загружаться и не вызывает предупреждений."""
+        tr = self._ds_tree
+        iid = tr.identify_row(e.y)
+        if not iid or tr.identify_column(e.x) != "#1":
+            return
+        key = self._ds_keys[int(iid[1:])]
+        on = key in OFF_SHEETS
+        (OFF_SHEETS.discard if on else OFF_SHEETS.add)(key)
+        st = SHEET_STATUS.get(f"{key[0]}|{key[1]}")
+        if st:
+            st.update(state="wait" if on else "off", why="")
+        self._save_config()
+        self._refresh_data_state()
+        self.reload(auto=False)
+        return "break"
 
     def _data_loop(self):
         w = getattr(self, "_data_win", None)
@@ -4926,6 +4961,7 @@ class App:
             head = "Данные ещё не загружались."
         else:
             head = f"Листов: {len(rows)} · загружено: {n_ok} · из прошлой загрузки: {n_old} · нет данных: {n_bad}"
+            head += "\nГалочка слева: щёлкните, чтобы не загружать лист"
             if self._last_ok:
                 head += f"\nПоследняя успешная загрузка: {self._last_ok:%d.%m %H:%M:%S} ({self._ago(self._last_ok.timestamp())})"
             if self._loading:
