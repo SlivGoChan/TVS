@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.0231"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.0237"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -577,58 +577,6 @@ THEMES = {
 }
 
 
-_ROUND_IMAGES = {}
-
-
-def _round_image(color, bg, r=9):
-    """Закруглённый квадрат со сглаженными краями; середина растягивается под размер кнопки."""
-    if (color, bg) in _ROUND_IMAGES:
-        return _ROUND_IMAGES[(color, bg)]
-    size = 2 * r + 3
-    img = tk.PhotoImage(width=size, height=size)
-    rgb = lambda c: [int(c[i:i + 2], 16) for i in (1, 3, 5)]
-    fg_c, bg_c = rgb(color), rgb(bg)
-    for y in range(size):
-        for x in range(size):
-            inside = 0
-            for sx in (.17, .5, .83):
-                for sy in (.17, .5, .83):
-                    px, py = x + sx, y + sy
-                    dx = px - min(max(px, r), size - r)
-                    dy = py - min(max(py, r), size - r)
-                    inside += dx * dx + dy * dy <= r * r
-            k = inside / 9
-            mix = [round(a * k + b * (1 - k)) for a, b in zip(fg_c, bg_c)]
-            img.put("#%02x%02x%02x" % tuple(mix), (x, y))
-    _ROUND_IMAGES[(color, bg)] = img
-    return img
-
-
-def round_buttons(style, t):
-    bg = t["bg"]
-    kinds = (  # стиль, тип, обычный, наведение, нажата/выбрана
-        ("TButton", "Button", t["btn"], t["sel"], t["sel"]),
-        ("Accent.TButton", "Button", t["accent"], t["accent_hover"], t["accent_hover"]),
-        ("Mode.Toolbutton", "Toolbutton", t["btn"], t["sel"], t["accent"]),
-    )
-    for name, kind, normal, hover, down in kinds:
-        element = "Round_" + "_".join(c.lstrip("#") for c in (normal, hover, down, bg)) + "." + name
-        if element not in style.element_names():
-            style.element_create(
-                element, "image", _round_image(normal, bg),
-                ("disabled", _round_image(t["btn"], bg)),
-                ("pressed", _round_image(down, bg)),
-                ("selected", _round_image(down, bg)),
-                ("active", _round_image(hover, bg)),
-                border=10, sticky="nswe")
-        style.layout(name, [(element, {"sticky": "nswe", "children": [
-            (kind + ".padding", {"sticky": "nswe", "children": [
-                (kind + ".label", {"sticky": "nswe"})]})]})])
-        style.configure(name, background=bg)        # цвет уголков
-        style.map(name, background=[(st, bg) for st in ("disabled", "pressed", "selected", "active")])
-    style.map("Mode.Toolbutton", foreground=[("selected", t["accent_fg"]), ("active", t["sel_fg"])])
-
-
 def apply_theme(root, name):
     # Перекрашивает всё окно. База — clam: цвета работают в обеих темах.
     t = THEMES.get(name, THEMES["Тёмная"])
@@ -768,10 +716,6 @@ def apply_theme(root, name):
     style.configure("TEntry", padding=max(2, round(6 * UI["pad"] * dense_k)))
     style.configure("TCombobox", padding=max(2, round(5 * UI["pad"] * dense_k)))
     style.configure("Treeview.Heading", padding=P(8, 5))
-    try:
-        round_buttons(style, t)
-    except Exception as e:          # не вышло — останутся обычные кнопки
-        log(f"Скруглённые кнопки не включились: {e}")
     return t
 
 
