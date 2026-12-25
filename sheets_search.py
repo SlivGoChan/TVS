@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.0257"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.0304"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -624,6 +624,24 @@ def round_buttons(style, t):
         style.configure(name, background=bg)
         style.map(name, background=[(st, bg) for st in ("disabled", "pressed", "selected", "active")])
     style.map("Mode.Toolbutton", foreground=[("selected", t["accent_fg"]), ("active", t["sel_fg"])])
+
+    box = "RBox_" + "_".join(c.lstrip("#") for c in (bg, t["field"], t["head"]))
+    if box not in style.element_names():
+        style.element_create(box, "image", _round_image(t["field"], bg),
+                             ("focus", _round_image(t["head"], bg)),
+                             border=8, width=20, height=20, sticky="nswe")
+    style.layout("TEntry", [(box, {"sticky": "nswe", "children": [
+        ("Entry.padding", {"sticky": "nswe", "children": [("Entry.textarea", {"sticky": "nswe"})]})]})])
+    style.layout("TCombobox", [(box, {"sticky": "nswe", "children": [
+        ("Combobox.downarrow", {"side": "right", "sticky": "ns"}),
+        ("Combobox.padding", {"sticky": "nswe", "children": [("Combobox.textarea", {"sticky": "nswe"})]})]})])
+    for name in ("TEntry", "TCombobox"):
+        style.configure(name, background=bg)
+    for bar in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        style.configure(bar, background=t["btn"], troughcolor=t["field"], bordercolor=t["field"],
+                        lightcolor=t["btn"], darkcolor=t["btn"], arrowcolor=t["muted"])
+        style.map(bar, background=[("disabled", t["field"]), ("active", t["sel"])],
+                  arrowcolor=[("disabled", t["field"])])
 
 
 def apply_theme(root, name):
@@ -3941,7 +3959,7 @@ class App:
             st = ttk.Style(root)
             badge.configure(bg=st.lookup("TFrame", "background"))
             badge.delete("all")
-            badge.create_oval(2, 2, 38, 38, width=0, fill=st.lookup("Accent.TButton", "background"))
+            badge.create_oval(2, 2, 38, 38, width=0, fill=st.lookup("NavLineOn.TFrame", "background"))
             badge.create_text(20, 20, text="ТС", font="AppBold",
                               fill=st.lookup("Accent.TButton", "foreground"))
         draw_badge()
@@ -3990,21 +4008,19 @@ class App:
                                   command=self.open_map)
 
         # режимы + «Обновить»
-        row1 = ttk.Frame(top)
+        row1 = self.mode_row = ttk.Frame(top)
         row1.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         row1.columnconfigure(1, weight=1)
         mode_fr = ttk.Frame(row1)
-        mode_fr.grid(row=0, column=0, sticky="w")
+        row1.columnconfigure(0, weight=1)
+        mode_fr.grid(row=0, column=0, sticky="ew")
         for m in ("Онлайн", "Оффлайн", "Купер", "Дом Лента", "Окей"):
             ttk.Radiobutton(mode_fr, text=m, value=m, variable=self.tab_var,
                             style="Mode.Toolbutton", command=self._on_tab_click).pack(
-                side="left", padx=(0, 10))
+                side="left", fill="x", expand=True, padx=2)
         # если режим поменяли из кода — кнопки вкладок следуют за ним
         self.mode.trace_add("write", lambda *_: (None if self._leads_view
                                                  else self.tab_var.set(self.mode.get())))
-        self.btn_reload = ttk.Button(row1, text="\u21bb  Обновить", style="Accent.TButton",
-                                     command=lambda: self.reload(auto=False))
-        self.btn_reload.grid(row=0, column=2, padx=(8, 0))
 
         # поиск
         self.query = tk.StringVar()
@@ -4300,9 +4316,15 @@ class App:
             b_.grid(row=0, column=c, sticky="ew", padx=2)
             if key == "адрес":
                 b_.bind("<Button-3>", self._addr_menu_popup)
-        ttk.Button(btns, text="Копировать всё вместе", style="Accent.TButton",
-                   command=self.copy_together).grid(
-            row=1, column=0, columnspan=5, sticky="ew", padx=2, pady=(6, 0))
+        act = ttk.Frame(btns)
+        act.grid(row=1, column=0, columnspan=5, sticky="ew", pady=(8, 0))
+        act.columnconfigure(1, weight=1)
+        self.btn_reload = ttk.Button(act, text="\u21bb  Обновить",
+                                     command=lambda: self.reload(auto=False))
+        self.btn_reload.grid(row=0, column=0, padx=2)
+        ttk.Button(act, text="Копировать всё вместе", style="Accent.TButton",
+                   command=self.copy_together).grid(row=0, column=1, sticky="ew", padx=6)
+        ttk.Button(act, text="Сбросить", command=self.reset_filters).grid(row=0, column=2, padx=2)
         self.status = ttk.Label(btns, text="", style="Muted.TLabel", wraplength=560,
                                 justify="left")
         self.status.grid(row=2, column=0, columnspan=5, sticky="w", padx=2, pady=(6, 8))
@@ -6295,7 +6317,7 @@ class App:
                 w.configure(**kw)
             except Exception:
                 pass
-        g(self.btn_reload.master, pady=(4, 0) if d else (10, 0))
+        g(self.mode_row, pady=(4, 0) if d else (10, 0))
         g(self.search_fr, pady=(3, 0) if d else (6, 0))
         g(self.banner, pady=(3, 0) if d else (6, 0))
         cfg(self.banner, padding=(8, 1) if d else (10, 4))
@@ -10654,7 +10676,7 @@ if __name__ == "__main__":
         faulthandler.dump_traceback_later(1.5, file=hang_file)
         root.after(1000, heartbeat)
 
-    hang_file.write(f"--- запуск со скруглёнными кнопками {time.strftime('%d.%m %H:%M:%S')} ---\n")
+    hang_file.write(f"--- запуск, шаг 3 {time.strftime('%d.%m %H:%M:%S')} ---\n")
     hang_file.flush()
     heartbeat()
     App(root)
