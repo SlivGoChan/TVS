@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.24.2011"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.25.1707"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3276,6 +3276,19 @@ def normalize_tk(tip: str) -> str:
     if "мф" in t or "см" in t:
         return "СМ"
     return tip.strip().upper() if tip else ""
+
+
+def seller_service_zone_gm_fallback(job: str, usl: str, vacancy_type: str, tariff_type: str) -> bool:
+    """Для продавца сервисной зоны ставка по квалифицированным услугам производства
+    берётся из строки ГМ, даже если карточка ТК размечена как МФ."""
+    j = norm(job)
+    u = norm(usl)
+    return (
+        "продавец" in j and "сервисн" in j and "зон" in j
+        and "квалифицированн" in u and "неквалифицированн" not in u and "производств" in u
+        and normalize_tk(vacancy_type) == "СМ"
+        and normalize_tk(tariff_type) == "ГМ"
+    )
 
 
 DELIVERY_TYPES = {"быстрая", "плановая", "плановая + быстрая", "быстрая + плановая"}
@@ -9111,7 +9124,8 @@ class App:
                     if want_kind and kind != want_kind:
                         continue
                     tip_row, per_raw, usluga = self._row_fields(cells, col_map)
-                    if tip_n and tip_row and tip_row != tip_n:
+                    if tip_n and tip_row and tip_row != tip_n and not seller_service_zone_gm_fallback(
+                            job, eff_usl, self._key.get("тип_тк", ""), tip_row):
                         continue
                     per_l = norm(per_raw)
                     has_period = per_l in ("день", "ночь")
