@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.0219"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.0226"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -577,6 +577,83 @@ THEMES = {
 }
 
 
+_ROUND_IMAGES = {}
+
+
+def _round_image(color, bg, r=9):
+    """Закруглённый квадрат со сглаженными краями; середина растягивается под размер кнопки."""
+    if (color, bg) in _ROUND_IMAGES:
+        return _ROUND_IMAGES[(color, bg)]
+    size = 2 * r + 3
+    img = tk.PhotoImage(width=size, height=size)
+    rgb = lambda c: [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+    fg_c, bg_c = rgb(color), rgb(bg)
+    for y in range(size):
+        for x in range(size):
+            inside = 0
+            for sx in (.17, .5, .83):
+                for sy in (.17, .5, .83):
+                    px, py = x + sx, y + sy
+                    dx = px - min(max(px, r), size - r)
+                    dy = py - min(max(py, r), size - r)
+                    inside += dx * dx + dy * dy <= r * r
+            k = inside / 9
+            mix = [round(a * k + b * (1 - k)) for a, b in zip(fg_c, bg_c)]
+            img.put("#%02x%02x%02x" % tuple(mix), (x, y))
+    _ROUND_IMAGES[(color, bg)] = img
+    return img
+
+
+def round_buttons(style, t):
+    bg = t["bg"]
+    kinds = (  # стиль, тип, обычный, наведение, нажата/выбрана
+        ("TButton", "Button", t["btn"], t["sel"], t["sel"]),
+        ("Accent.TButton", "Button", t["accent"], t["accent_hover"], t["accent_hover"]),
+        ("Mode.Toolbutton", "Toolbutton", t["btn"], t["sel"], t["accent"]),
+        ("Primary.TButton", "Button", t["accent"], t["accent_hover"], t["accent_hover"]),
+        ("Nav.TButton", "Button", bg, t["field"], t["field"]),
+        ("NavOn.TButton", "Button", bg, t["field"], t["field"]),
+    )
+    for name, kind, normal, hover, down in kinds:
+        element = "Round_" + "_".join(c.lstrip("#") for c in (normal, hover, down, bg)) + "." + name
+        if element not in style.element_names():
+            style.element_create(
+                element, "image", _round_image(normal, bg),
+                ("disabled", _round_image(t["btn"], bg)),
+                ("pressed", _round_image(down, bg)),
+                ("selected", _round_image(down, bg)),
+                ("active", _round_image(hover, bg)),
+                border=10, sticky="nswe")
+        style.layout(name, [(element, {"sticky": "nswe", "children": [
+            (kind + ".padding", {"sticky": "nswe", "children": [
+                (kind + ".label", {"sticky": "nswe"})]})]})])
+        style.configure(name, background=bg)        # цвет уголков
+        style.map(name, background=[(st, bg) for st in ("disabled", "pressed", "selected", "active")])
+    style.map("Mode.Toolbutton", foreground=[("selected", t["accent_fg"]), ("active", t["sel_fg"])])
+    round_fields(style, t)
+
+
+def round_fields(style, t):
+    """Скруглённые поля ввода, списки и карточки таблиц."""
+    bg, field = t["bg"], t["field"]
+    tag = "_".join(c.lstrip("#") for c in (bg, field, t["accent"]))
+    box, focus, card = "RBox_" + tag, "RFocus_" + tag, "RCard_" + tag
+    if box not in style.element_names():
+        style.element_create(box, "image", _round_image(field, bg),
+                             ("focus", _round_image(t["head"], bg)), border=10, sticky="nswe")
+    if card not in style.element_names():
+        style.element_create(card, "image", _round_image(field, bg), border=10, padding=6, sticky="nswe")
+    style.layout("TEntry", [(box, {"sticky": "nswe", "children": [
+        ("Entry.padding", {"sticky": "nswe", "children": [("Entry.textarea", {"sticky": "nswe"})]})]})])
+    style.layout("TCombobox", [(box, {"sticky": "nswe", "children": [
+        ("Combobox.downarrow", {"side": "right", "sticky": "ns"}),
+        ("Combobox.padding", {"sticky": "nswe", "children": [("Combobox.textarea", {"sticky": "nswe"})]})]})])
+    style.layout("Treeview", [(card, {"sticky": "nswe", "children": [
+        ("Treeview.padding", {"sticky": "nswe", "children": [("Treeview.treearea", {"sticky": "nswe"})]})]})])
+    for name in ("TEntry", "TCombobox"):
+        style.configure(name, background=bg, arrowcolor=t["muted"])
+
+
 def apply_theme(root, name):
     # Перекрашивает всё окно. База — clam: цвета работают в обеих темах.
     t = THEMES.get(name, THEMES["Тёмная"])
@@ -655,6 +732,29 @@ def apply_theme(root, name):
 
     style.configure("Small.TButton", padding=(8, 3))
     style.configure("TPanedwindow", background=t["bg"])
+    style.configure("Title.TLabel", font="AppBold")
+    style.configure("Seg.TFrame", background=t["bg"])
+    style.configure("NavLine.TFrame", background=t["border"])
+    style.configure("NavLineOn.TFrame", background=t["accent"])
+    for nm, color in (("Nav.TButton", t["muted"]), ("NavOn.TButton", t["accent"])):
+        style.configure(nm, background=t["bg"], foreground=color, bordercolor=t["bg"],
+                        lightcolor=t["bg"], darkcolor=t["bg"], padding=(4, 6))
+        style.map(nm, background=[("active", t["field"])], foreground=[("active", t["fg"])],
+                  bordercolor=[("active", t["field"])], lightcolor=[("active", t["field"])],
+                  darkcolor=[("active", t["field"])])
+    style.configure("Big.TButton", padding=(14, 10), font="AppBold")
+    style.configure("Primary.TButton", padding=(14, 10), font="AppBold", background=t["accent"],
+                    foreground=t["accent_fg"], bordercolor=t["accent"], lightcolor=t["accent"],
+                    darkcolor=t["accent"], focuscolor=t["accent"])
+    style.map("Primary.TButton",
+              background=[("active", t["accent_hover"])], foreground=[("active", t["accent_fg"])],
+              bordercolor=[("active", t["accent_hover"])], lightcolor=[("active", t["accent_hover"])],
+              darkcolor=[("active", t["accent_hover"])])
+    for bar in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        style.configure(bar, background=t["btn"], troughcolor=t["field"], bordercolor=t["field"],
+                        lightcolor=t["btn"], darkcolor=t["btn"], arrowcolor=t["muted"])
+        style.map(bar, background=[("disabled", t["field"]), ("active", t["sel"])],
+                  arrowcolor=[("disabled", t["field"])])
     style.configure("Sash", sashthickness=7, gripcount=0, background=t["border"])
     style.configure("TCheckbutton", background=t["bg"], foreground=t["fg"])
     style.map("TCheckbutton",
@@ -716,6 +816,10 @@ def apply_theme(root, name):
     style.configure("TEntry", padding=max(2, round(6 * UI["pad"] * dense_k)))
     style.configure("TCombobox", padding=max(2, round(5 * UI["pad"] * dense_k)))
     style.configure("Treeview.Heading", padding=P(8, 5))
+    try:
+        round_buttons(style, t)
+    except Exception as e:          # не вышло — останутся обычные кнопки
+        log(f"Скруглённые кнопки не включились: {e}")
     return t
 
 
@@ -3872,44 +3976,82 @@ class App:
         # шапка: название + кнопки
         brand = ttk.Frame(top)
         brand.grid(row=0, column=0, sticky="ew")
-        ttk.Label(brand, text=APP_NAME, style="Brand.TLabel").pack(side="left")
-        # «Записи» — в верхней строке, отдельно от проектов (Онлайн, Оффлайн, Купер…)
-        ttk.Radiobutton(brand, text="Записи", value="Записи", variable=self.tab_var,
-                        style="Mode.Toolbutton", command=self._on_tab_click).pack(side="left", padx=(18, 0))
-        self.btn_log = ttk.Button(brand, text="Журнал", style="Small.TButton",
-                                  command=self.open_log)
-        self.btn_log.pack(side="right")
-        self.btn_net = ttk.Button(brand, text="Сеть", style="Small.TButton",
-                                  command=self.open_network)
-        self.btn_net.pack(side="right", padx=(0, 12))
-        self.btn_settings = ttk.Button(brand, text="Настройки", style="Small.TButton",
-                                       command=self.open_settings)
-        self.btn_settings.pack(side="right", padx=(0, 12))
+        # шапка: круглый значок и название, под ними разделы
+        badge = tk.Canvas(brand, width=40, height=40, highlightthickness=0, bd=0)
+        badge.pack(side="left", padx=(0, 10))
+
+        def draw_badge(_e=None):
+            st = ttk.Style(root)
+            badge.configure(bg=st.lookup("TFrame", "background"))
+            badge.delete("all")
+            badge.create_oval(2, 2, 38, 38, width=0, fill=st.lookup("Accent.TButton", "background"))
+            badge.create_text(20, 20, text="ТС", font="AppBold",
+                              fill=st.lookup("Accent.TButton", "foreground"))
+        draw_badge()
+        badge.bind("<<ThemeChanged>>", draw_badge)
+        names = ttk.Frame(brand)
+        names.pack(side="left")
+        ttk.Label(names, text=APP_NAME, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(names, text="Подбор вакансий", style="Muted.TLabel").pack(anchor="w")
+
+        nav = ttk.Frame(top)
+        nav.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        brand.grid_configure(row=0)
+
+        def nav_item(col, text, command):
+            nav.columnconfigure(col, weight=1, uniform="nav")
+            box = ttk.Frame(nav)
+            box.grid(row=0, column=col, sticky="ew")
+            btn = ttk.Button(box, text=text, style="Nav.TButton", command=command)
+            btn.pack(fill="x")
+            line = ttk.Frame(box, height=2, style="NavLine.TFrame")
+            line.pack(fill="x")
+            return btn, line
+
+        def go_vacancies():
+            self.tab_var.set(self.mode.get())
+            self._on_tab_click()
+
+        def go_leads():
+            self.tab_var.set("Записи")
+            self._on_tab_click()
+
+        vac = nav_item(0, "☰  Вакансии", go_vacancies)
+        leads = nav_item(1, "✎  Записи", go_leads)
+        self.btn_settings = nav_item(2, "⚙  Настройки", self.open_settings)[0]
+        self.btn_net = nav_item(3, "⇅  Сеть", self.open_network)[0]
+        self.btn_log = nav_item(4, "▤  Журнал", self.open_log)[0]
+
+        def mark_nav(*_):
+            in_leads = self.tab_var.get() == "Записи"
+            for (btn, line), on in ((vac, not in_leads), (leads, in_leads)):
+                btn.configure(style="NavOn.TButton" if on else "Nav.TButton")
+                line.configure(style="NavLineOn.TFrame" if on else "NavLine.TFrame")
+        self.tab_var.trace_add("write", mark_nav)
+        mark_nav()
         self.btn_map = ttk.Button(brand, text="Карта Купер", style="Small.TButton",
                                   command=self.open_map)
 
         # режимы + «Обновить»
-        row1 = ttk.Frame(top)
-        row1.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        row1 = self.mode_row = ttk.Frame(top)
+        row1.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         row1.columnconfigure(1, weight=1)
-        mode_fr = ttk.Frame(row1)
-        mode_fr.grid(row=0, column=0, sticky="w")
+        row1.columnconfigure(0, weight=1)
+        mode_fr = ttk.Frame(row1, style="Seg.TFrame", padding=3)
+        mode_fr.grid(row=0, column=0, sticky="ew")
         for m in ("Онлайн", "Оффлайн", "Купер", "Дом Лента", "Окей"):
             ttk.Radiobutton(mode_fr, text=m, value=m, variable=self.tab_var,
                             style="Mode.Toolbutton", command=self._on_tab_click).pack(
-                side="left", padx=(0, 10))
+                side="left", fill="x", expand=True, padx=1)
         # если режим поменяли из кода — кнопки вкладок следуют за ним
         self.mode.trace_add("write", lambda *_: (None if self._leads_view
                                                  else self.tab_var.set(self.mode.get())))
-        self.btn_reload = ttk.Button(row1, text="\u21bb  Обновить", style="Accent.TButton",
-                                     command=lambda: self.reload(auto=False))
-        self.btn_reload.grid(row=0, column=2, padx=(8, 0))
 
         # поиск
         self.query = tk.StringVar()
         self.query_tk = tk.StringVar()              # номер ТК: отдельное маленькое поле слева
         sf = self.search_fr = ttk.Frame(top)
-        sf.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        sf.grid(row=3, column=0, sticky="ew", pady=(6, 0))
         sf.columnconfigure(1, weight=1)
         self.entry_tk = ttk.Entry(sf, textvariable=self.query_tk, font="AppSearch", width=6, justify="center")
         self.entry_tk.grid(row=0, column=0, sticky="ns", ipady=5, padx=(0, 6))
@@ -3957,7 +4099,7 @@ class App:
 
         # ----- плашка состояния базы (тонкая) -----
         self.banner = ttk.Frame(top, style="Banner.TFrame", padding=(10, 4))
-        self.banner.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        self.banner.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         self.banner.columnconfigure(1, weight=1)
         self.banner_lbl = ttk.Label(self.banner, text="", style="BannerBusy.TLabel")
         self.banner_lbl.grid(row=0, column=0, sticky="w")
@@ -4199,9 +4341,16 @@ class App:
             b_.grid(row=0, column=c, sticky="ew", padx=2)
             if key == "адрес":
                 b_.bind("<Button-3>", self._addr_menu_popup)
-        ttk.Button(btns, text="Копировать всё вместе", style="Accent.TButton",
-                   command=self.copy_together).grid(
-            row=1, column=0, columnspan=5, sticky="ew", padx=2, pady=(6, 0))
+        act = ttk.Frame(btns)
+        act.grid(row=1, column=0, columnspan=5, sticky="ew", pady=(8, 0))
+        act.columnconfigure(1, weight=1)
+        self.btn_reload = ttk.Button(act, text="\u21bb  Обновить", style="Big.TButton",
+                                     command=lambda: self.reload(auto=False))
+        self.btn_reload.grid(row=0, column=0, padx=2)
+        ttk.Button(act, text="Копировать всё вместе", style="Primary.TButton",
+                   command=self.copy_together).grid(row=0, column=1, sticky="ew", padx=6)
+        ttk.Button(act, text="Сбросить", style="Big.TButton",
+                   command=self.reset_filters).grid(row=0, column=2, padx=2)
         self.status = ttk.Label(btns, text="", style="Muted.TLabel", wraplength=560,
                                 justify="left")
         self.status.grid(row=2, column=0, columnspan=5, sticky="w", padx=2, pady=(6, 8))
@@ -6194,7 +6343,7 @@ class App:
                 w.configure(**kw)
             except Exception:
                 pass
-        g(self.btn_reload.master, pady=(4, 0) if d else (10, 0))
+        g(self.mode_row, pady=(4, 0) if d else (10, 0))
         g(self.search_fr, pady=(3, 0) if d else (6, 0))
         g(self.banner, pady=(3, 0) if d else (6, 0))
         cfg(self.banner, padding=(8, 1) if d else (10, 4))
@@ -6672,7 +6821,7 @@ class App:
     def _render_banner(self):
         try:                                   # значок ⚠ на кнопке «Данные», если есть проблемные листы
             bad = any(v.get("state") != "ok" for v in SHEET_STATUS.values())
-            txt = "Настройки ⚠" if bad else "Настройки"
+            txt = "⚙  Настройки ⚠" if bad else "⚙  Настройки"
             if self.btn_settings.cget("text") != txt:
                 self.btn_settings.config(text=txt)
         except (tk.TclError, AttributeError):
