@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.0237"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.0242"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -10545,5 +10545,15 @@ except ImportError:
 if __name__ == "__main__":
     log(f"=== Запуск sheets_search {APP_VERSION} ===")
     root = tk.Tk()
+    # диагностика: если окно не отвечает дольше 3 секунд, в hang.log пишется строка, где оно застряло
+    import faulthandler
+    hang_file = open(os.path.join(BASE, "hang.log"), "a", encoding="utf-8")
+
+    def heartbeat():
+        faulthandler.dump_traceback_later(3, file=hang_file)
+        root.after(1000, heartbeat)
+
+    heartbeat()
     App(root)
     root.mainloop()
+    faulthandler.cancel_dump_traceback_later()
