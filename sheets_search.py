@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.0251"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.0257"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -704,6 +704,14 @@ def apply_theme(root, name):
 
     style.configure("Small.TButton", padding=(8, 3))
     style.configure("TPanedwindow", background=t["bg"])
+    style.configure("Title.TLabel", font="AppBold")
+    style.configure("NavLine.TFrame", background=t["bg"])
+    style.configure("NavLineOn.TFrame", background=t["accent"])
+    for nm, color in (("Nav.TButton", t["muted"]), ("NavOn.TButton", t["accent"])):
+        style.layout(nm, [("Button.padding", {"sticky": "nswe", "children": [
+            ("Button.label", {"sticky": "nswe"})]})])
+        style.configure(nm, background=t["bg"], foreground=color, padding=(4, 6), anchor="center")
+        style.map(nm, background=[("active", t["field"])], foreground=[("active", t["fg"])])
     style.configure("Sash", sashthickness=7, gripcount=0, background=t["border"])
     style.configure("TCheckbutton", background=t["bg"], foreground=t["fg"])
     style.map("TCheckbutton",
@@ -3925,25 +3933,65 @@ class App:
         # шапка: название + кнопки
         brand = ttk.Frame(top)
         brand.grid(row=0, column=0, sticky="ew")
-        ttk.Label(brand, text=APP_NAME, style="Brand.TLabel").pack(side="left")
-        # «Записи» — в верхней строке, отдельно от проектов (Онлайн, Оффлайн, Купер…)
-        ttk.Radiobutton(brand, text="Записи", value="Записи", variable=self.tab_var,
-                        style="Mode.Toolbutton", command=self._on_tab_click).pack(side="left", padx=(18, 0))
-        self.btn_log = ttk.Button(brand, text="Журнал", style="Small.TButton",
-                                  command=self.open_log)
-        self.btn_log.pack(side="right")
-        self.btn_net = ttk.Button(brand, text="Сеть", style="Small.TButton",
-                                  command=self.open_network)
-        self.btn_net.pack(side="right", padx=(0, 12))
-        self.btn_settings = ttk.Button(brand, text="Настройки", style="Small.TButton",
-                                       command=self.open_settings)
-        self.btn_settings.pack(side="right", padx=(0, 12))
+        # шапка: круглый значок и название, под ними разделы
+        badge = tk.Canvas(brand, width=40, height=40, highlightthickness=0, bd=0)
+        badge.pack(side="left", padx=(0, 10))
+
+        def draw_badge(_e=None):
+            st = ttk.Style(root)
+            badge.configure(bg=st.lookup("TFrame", "background"))
+            badge.delete("all")
+            badge.create_oval(2, 2, 38, 38, width=0, fill=st.lookup("Accent.TButton", "background"))
+            badge.create_text(20, 20, text="ТС", font="AppBold",
+                              fill=st.lookup("Accent.TButton", "foreground"))
+        draw_badge()
+        badge.bind("<<ThemeChanged>>", draw_badge)
+        names = ttk.Frame(brand)
+        names.pack(side="left")
+        ttk.Label(names, text=APP_NAME, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(names, text="Подбор вакансий", style="Muted.TLabel").pack(anchor="w")
+
+        nav = ttk.Frame(top)
+        nav.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        brand.grid_configure(row=0)
+
+        def nav_item(col, text, command):
+            nav.columnconfigure(col, weight=1, uniform="nav")
+            box = ttk.Frame(nav)
+            box.grid(row=0, column=col, sticky="ew")
+            btn = ttk.Button(box, text=text, style="Nav.TButton", command=command)
+            btn.pack(fill="x")
+            line = ttk.Frame(box, height=2, style="NavLine.TFrame")
+            line.pack(fill="x")
+            return btn, line
+
+        def go_vacancies():
+            self.tab_var.set(self.mode.get())
+            self._on_tab_click()
+
+        def go_leads():
+            self.tab_var.set("Записи")
+            self._on_tab_click()
+
+        vac = nav_item(0, "☰  Вакансии", go_vacancies)
+        leads = nav_item(1, "✎  Записи", go_leads)
+        self.btn_settings = nav_item(2, "⚙  Настройки", self.open_settings)[0]
+        self.btn_net = nav_item(3, "⇅  Сеть", self.open_network)[0]
+        self.btn_log = nav_item(4, "▤  Журнал", self.open_log)[0]
+
+        def mark_nav(*_):
+            in_leads = self.tab_var.get() == "Записи"
+            for (btn, line), on in ((vac, not in_leads), (leads, in_leads)):
+                btn.configure(style="NavOn.TButton" if on else "Nav.TButton")
+                line.configure(style="NavLineOn.TFrame" if on else "NavLine.TFrame")
+        self.tab_var.trace_add("write", mark_nav)
+        mark_nav()
         self.btn_map = ttk.Button(brand, text="Карта Купер", style="Small.TButton",
                                   command=self.open_map)
 
         # режимы + «Обновить»
         row1 = ttk.Frame(top)
-        row1.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        row1.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         row1.columnconfigure(1, weight=1)
         mode_fr = ttk.Frame(row1)
         mode_fr.grid(row=0, column=0, sticky="w")
@@ -3962,7 +4010,7 @@ class App:
         self.query = tk.StringVar()
         self.query_tk = tk.StringVar()              # номер ТК: отдельное маленькое поле слева
         sf = self.search_fr = ttk.Frame(top)
-        sf.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        sf.grid(row=3, column=0, sticky="ew", pady=(6, 0))
         sf.columnconfigure(1, weight=1)
         self.entry_tk = ttk.Entry(sf, textvariable=self.query_tk, font="AppSearch", width=6, justify="center")
         self.entry_tk.grid(row=0, column=0, sticky="ns", ipady=5, padx=(0, 6))
@@ -4010,7 +4058,7 @@ class App:
 
         # ----- плашка состояния базы (тонкая) -----
         self.banner = ttk.Frame(top, style="Banner.TFrame", padding=(10, 4))
-        self.banner.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        self.banner.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         self.banner.columnconfigure(1, weight=1)
         self.banner_lbl = ttk.Label(self.banner, text="", style="BannerBusy.TLabel")
         self.banner_lbl.grid(row=0, column=0, sticky="w")
@@ -6725,7 +6773,7 @@ class App:
     def _render_banner(self):
         try:                                   # значок ⚠ на кнопке «Данные», если есть проблемные листы
             bad = any(v.get("state") != "ok" for v in SHEET_STATUS.values())
-            txt = "Настройки ⚠" if bad else "Настройки"
+            txt = "⚙  Настройки ⚠" if bad else "⚙  Настройки"
             if self.btn_settings.cget("text") != txt:
                 self.btn_settings.config(text=txt)
         except (tk.TclError, AttributeError):
