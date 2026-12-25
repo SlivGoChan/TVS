@@ -41,6 +41,7 @@ from googleapiclient.discovery import build
 # При первом запуске откроется браузер для входа в Google-аккаунт,
 # после этого создастся token.json и вход больше не нужен.
 # Запуск: python sheets_search.py
+# Запуск: python sheets_search.py
 
 # ---------------- НАСТРОЙКИ ----------------
 SPREADSHEETS = {
@@ -359,7 +360,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.25.2018"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.25.2127"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -568,10 +569,10 @@ THEMES = {
         "ok": "#15803d", "err": "#c62828", "okey": "#c026d3", "warn": "#b45309",
     },
     "Тёмная": {
-        "bg": "#14161c", "fg": "#e7e9f0", "field": "#1d2028", "muted": "#8a91a4",
-        "head": "#252934", "sel": "#31397a", "sel_fg": "#ffffff",
-        "border": "#2c303c", "btn": "#272b36", "btn_border": "#272b36",
-        "accent": "#7b86ff", "accent_fg": "#10121a", "accent_hover": "#98a1ff",
+        "bg": "#141518", "fg": "#e7e9f0", "field": "#202226", "muted": "#8a91a4",
+        "head": "#24262b", "sel": "#4a421a", "sel_fg": "#ffffff",
+        "border": "#2d2f35", "btn": "#292b31", "btn_border": "#292b31",
+        "accent": "#f9d823", "accent_fg": "#10121a", "accent_hover": "#ffe55c",
         "ok": "#4ade80", "err": "#ff7b7b", "okey": "#ff7ad9", "warn": "#ffb347",
     },
 }
