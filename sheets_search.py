@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.0242"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.0251"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -577,6 +577,55 @@ THEMES = {
 }
 
 
+_ROUND_IMAGES = {}
+
+
+def _round_image(color, bg, r=8):
+    """Широкая картинка кнопки: середина большая, поэтому Tk повторяет её всего несколько раз."""
+    if (color, bg) in _ROUND_IMAGES:
+        return _ROUND_IMAGES[(color, bg)]
+    w, h = 2 * r + 240, 2 * r + 16
+    img = tk.PhotoImage(width=w, height=h)
+    img.put(color, to=(0, 0, w, h))
+    rgb = lambda c: [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+    a, b = rgb(color), rgb(bg)
+    for y in range(r):                      # по точкам считаются только уголки
+        for x in range(r):
+            inside = sum((x + sx - r) ** 2 + (y + sy - r) ** 2 <= r * r
+                         for sx in (.17, .5, .83) for sy in (.17, .5, .83))
+            mix = "#%02x%02x%02x" % tuple(round(p * inside / 9 + q * (1 - inside / 9)) for p, q in zip(a, b))
+            for px in (x, w - 1 - x):
+                for py in (y, h - 1 - y):
+                    img.put(mix, to=(px, py, px + 1, py + 1))
+    _ROUND_IMAGES[(color, bg)] = img
+    return img
+
+
+def round_buttons(style, t):
+    bg = t["bg"]
+    kinds = (  # стиль, тип, обычная, наведение, нажата/выбрана
+        ("TButton", "Button", t["btn"], t["sel"], t["sel"]),
+        ("Accent.TButton", "Button", t["accent"], t["accent_hover"], t["accent_hover"]),
+        ("Mode.Toolbutton", "Toolbutton", t["btn"], t["sel"], t["accent"]),
+    )
+    for name, kind, normal, hover, down in kinds:
+        element = "R_" + "_".join(c.lstrip("#") for c in (normal, hover, down, bg)) + "." + name
+        if element not in style.element_names():
+            style.element_create(
+                element, "image", _round_image(normal, bg),
+                ("disabled", _round_image(t["btn"], bg)),
+                ("pressed", _round_image(down, bg)),
+                ("selected", _round_image(down, bg)),
+                ("active", _round_image(hover, bg)),
+                border=8, width=20, height=20, sticky="nswe")
+        style.layout(name, [(element, {"sticky": "nswe", "children": [
+            (kind + ".padding", {"sticky": "nswe", "children": [
+                (kind + ".label", {"sticky": "nswe"})]})]})])
+        style.configure(name, background=bg)
+        style.map(name, background=[(st, bg) for st in ("disabled", "pressed", "selected", "active")])
+    style.map("Mode.Toolbutton", foreground=[("selected", t["accent_fg"]), ("active", t["sel_fg"])])
+
+
 def apply_theme(root, name):
     # Перекрашивает всё окно. База — clam: цвета работают в обеих темах.
     t = THEMES.get(name, THEMES["Тёмная"])
@@ -716,6 +765,10 @@ def apply_theme(root, name):
     style.configure("TEntry", padding=max(2, round(6 * UI["pad"] * dense_k)))
     style.configure("TCombobox", padding=max(2, round(5 * UI["pad"] * dense_k)))
     style.configure("Treeview.Heading", padding=P(8, 5))
+    try:
+        round_buttons(style, t)
+    except Exception as e:          # не вышло — останутся обычные кнопки
+        log(f"Скруглённые кнопки не включились: {e}")
     return t
 
 
@@ -10550,9 +10603,11 @@ if __name__ == "__main__":
     hang_file = open(os.path.join(BASE, "hang.log"), "a", encoding="utf-8")
 
     def heartbeat():
-        faulthandler.dump_traceback_later(3, file=hang_file)
+        faulthandler.dump_traceback_later(1.5, file=hang_file)
         root.after(1000, heartbeat)
 
+    hang_file.write(f"--- запуск со скруглёнными кнопками {time.strftime('%d.%m %H:%M:%S')} ---\n")
+    hang_file.flush()
     heartbeat()
     App(root)
     root.mainloop()
