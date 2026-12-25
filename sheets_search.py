@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.0304"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.0307"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -637,6 +637,20 @@ def round_buttons(style, t):
         ("Combobox.padding", {"sticky": "nswe", "children": [("Combobox.textarea", {"sticky": "nswe"})]})]})])
     for name in ("TEntry", "TCombobox"):
         style.configure(name, background=bg)
+
+    # подложки таблиц и полосы «База актуальна»
+    banner = str(style.lookup("Banner.TFrame", "background") or t["field"])
+    for style_name, color, pad, inner in (
+            ("Treeview", t["field"], 6, [("Treeview.padding", {"sticky": "nswe", "children": [
+                ("Treeview.treearea", {"sticky": "nswe"})]})]),
+            ("Banner.TFrame", banner, 0, [])):
+        if not (color.startswith("#") and len(color) == 7):
+            continue
+        card = "RCard_" + color.lstrip("#") + bg.lstrip("#") + "." + style_name
+        if card not in style.element_names():
+            style.element_create(card, "image", _round_image(color, bg),
+                                 border=8, width=20, height=20, padding=pad, sticky="nswe")
+        style.layout(style_name, [(card, {"sticky": "nswe", "children": inner})])
     for bar in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
         style.configure(bar, background=t["btn"], troughcolor=t["field"], bordercolor=t["field"],
                         lightcolor=t["btn"], darkcolor=t["btn"], arrowcolor=t["muted"])
@@ -10676,7 +10690,7 @@ if __name__ == "__main__":
         faulthandler.dump_traceback_later(1.5, file=hang_file)
         root.after(1000, heartbeat)
 
-    hang_file.write(f"--- запуск, шаг 3 {time.strftime('%d.%m %H:%M:%S')} ---\n")
+    hang_file.write(f"--- запуск, шаг 4 {time.strftime('%d.%m %H:%M:%S')} ---\n")
     hang_file.flush()
     heartbeat()
     App(root)
