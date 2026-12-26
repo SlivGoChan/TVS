@@ -41,7 +41,6 @@ from googleapiclient.discovery import build
 # При первом запуске откроется браузер для входа в Google-аккаунт,
 # после этого создастся token.json и вход больше не нужен.
 # Запуск: python sheets_search.py
-# Запуск: python sheets_search.py
 
 # ---------------- НАСТРОЙКИ ----------------
 SPREADSHEETS = {
@@ -360,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.0310"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1124"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -602,6 +601,26 @@ def _round_image(color, bg, r=8):
     return img
 
 
+def _outline_image(line, bg, r=10):
+    """Карточка-рамка: фон окна внутри, тонкая скруглённая линия по краю."""
+    if ("outline", line, bg) in _ROUND_IMAGES:
+        return _ROUND_IMAGES[("outline", line, bg)]
+    w, h = 2 * r + 240, 2 * r + 16
+    img = tk.PhotoImage(width=w, height=h)
+    img.put(line, to=(0, 0, w, h))
+    img.put(bg, to=(1, r, w - 1, h - r))
+    img.put(bg, to=(r, 1, w - r, h - 1))
+    for y in range(r):
+        for x in range(r):
+            d = ((x + .5 - r) ** 2 + (y + .5 - r) ** 2) ** .5
+            color = line if r - 1.2 <= d <= r + .2 else bg
+            for px in (x, w - 1 - x):
+                for py in (y, h - 1 - y):
+                    img.put(color, to=(px, py, px + 1, py + 1))
+    _ROUND_IMAGES[("outline", line, bg)] = img
+    return img
+
+
 def round_buttons(style, t):
     bg = t["bg"]
     kinds = (  # стиль, тип, обычная, наведение, нажата/выбрана
@@ -638,6 +657,14 @@ def round_buttons(style, t):
         ("Combobox.padding", {"sticky": "nswe", "children": [("Combobox.textarea", {"sticky": "nswe"})]})]})])
     for name in ("TEntry", "TCombobox"):
         style.configure(name, background=bg)
+
+    # карточка вокруг ключевых полей
+    keys = "RKeys_" + bg.lstrip("#") + t["btn_border"].lstrip("#")
+    if keys not in style.element_names():
+        style.element_create(keys, "image", _outline_image(t["muted"], bg),
+                             border=10, width=24, height=24, sticky="nswe")
+    style.layout("Card.TFrame", [(keys, {"sticky": "nswe"})])
+    style.configure("Card.TFrame", background=bg)
 
     # подложки таблиц и полосы «База актуальна»
     banner = str(style.lookup("Banner.TFrame", "background") or t["field"])
@@ -4012,11 +4039,38 @@ class App:
         self.btn_net = nav_item(3, "⇅  Сеть", self.open_network)[0]
         self.btn_log = nav_item(4, "▤  Журнал", self.open_log)[0]
 
+        # полоска под вкладками плавно переезжает к выбранной
+        slider = tk.Frame(nav, height=2, bd=0)
+        state = {"x": 0.0, "w": 0.0, "job": None}
+
+        def slide(*_):
+            if state["job"]:
+                root.after_cancel(state["job"])
+                state["job"] = None
+            box = (leads if self.tab_var.get() == "Записи" else vac)[0].master
+            x, w = box.winfo_x(), box.winfo_width()
+            if w <= 1:                      # окно ещё не показано
+                return
+            if not state["w"]:
+                state["x"], state["w"] = x, w
+            state["x"] += (x - state["x"]) * .3
+            state["w"] += (w - state["w"]) * .3
+            done = abs(x - state["x"]) < 1 and abs(w - state["w"]) < 1
+            if done:
+                state["x"], state["w"] = x, w
+            slider.configure(bg=ttk.Style(root).lookup("NavLineOn.TFrame", "background"))
+            slider.place(x=int(state["x"]), rely=1, y=-2, width=int(state["w"]), height=2)
+            slider.lift()
+            if not done:
+                state["job"] = root.after(15, slide)
+        nav.bind("<Configure>", lambda e: root.after_idle(slide))
+
         def mark_nav(*_):
             in_leads = self.tab_var.get() == "Записи"
             for (btn, line), on in ((vac, not in_leads), (leads, in_leads)):
                 btn.configure(style="NavOn.TButton" if on else "Nav.TButton")
-                line.configure(style="NavLineOn.TFrame" if on else "NavLine.TFrame")
+                line.configure(style="NavLine.TFrame")
+            slide()
         self.tab_var.trace_add("write", mark_nav)
         mark_nav()
         self.btn_map = ttk.Button(brand, text="Карта Купер", style="Small.TButton",
@@ -4140,6 +4194,7 @@ class App:
             if self.f_service.get().startswith("(") else None))
         self.btn_reset = ttk.Button(filt, text="Сбросить", style="Small.TButton",
                                     command=self.reset_filters)
+        self.btn_reset.grid = lambda *a, **k: None   # осталась кнопка «Сбросить» внизу
         self._layout_filters()
         # возраст: 16+ / 18+ / не указан
         ttk.Label(filt, text="Возраст:").grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -4248,6 +4303,10 @@ class App:
         self._attach_hscroll(fr2, self.tree_rate, sb2, "info")
         self.tree_rate.bind("<<TreeviewSelect>>", self.on_rate_select)
         self.tree_rate.bind("<Double-1>", lambda e: self.open_rate())
+        # ставки карточками, как в расширении; таблица остаётся под ними как источник данных
+        self.rate_cards = ScrollFrame(fr2, self.t["bg"])
+        self._cards_sign = None
+        self.root.after(500, self._sync_rate_cards)
 
         # 3. ключевые поля (с прокруткой на случай очень длинного текста)
         pane3 = self.pane3 = ttk.Frame(bottom)
@@ -4256,8 +4315,12 @@ class App:
         pane3.rowconfigure(1, weight=1)
         ttk.Label(pane3, text="Ключевые поля выбранной вакансии",
                   style="Section.TLabel").grid(row=0, column=0, sticky="w", pady=(8, 3))
-        self.key_scroll = ScrollFrame(pane3, self.t["bg"])
-        self.key_scroll.grid(row=1, column=0, sticky="nsew")
+        key_card = ttk.Frame(pane3, style="Card.TFrame", padding=(10, 8))
+        key_card.grid(row=1, column=0, sticky="nsew")
+        key_card.columnconfigure(0, weight=1)
+        key_card.rowconfigure(0, weight=1)
+        self.key_scroll = ScrollFrame(key_card, self.t["bg"])
+        self.key_scroll.grid(row=0, column=0, sticky="nsew")
         key_fr = self.key_scroll.inner
         # слева — всё про адрес / магазин, справа — условия работы; график, комментарий
         # и доп. информация длинные — они идут ниже на всю ширину
@@ -10115,6 +10178,72 @@ class App:
             webbrowser.open(self._sheet_row_url(rec))
             self._opened_note(rec)
 
+    def _sync_rate_cards(self):
+        try:
+            self._draw_rate_cards()
+        except Exception as e:          # не вышло — остаётся обычная таблица
+            log(f"Карточки ставок: {e}")
+            self.rate_cards.place_forget()
+            return
+        self.root.after(400, self._sync_rate_cards)
+
+    def _draw_rate_cards(self):
+        box, tree = self.rate_cards, self.tree_rate
+        if self._mode() == "Купер":      # там длинный список тарифов, таблица удобнее
+            box.place_forget()
+            self._cards_sign = None
+            return
+        rows = [(i, tree.item(i, "values")) for i in tree.get_children()]
+        width = box.master.winfo_width()
+        sign = (tuple(rows), width // 20, self.t["bg"])
+        if sign != self._cards_sign:
+            self._cards_sign = sign
+            box.canvas.configure(bg=self.t["bg"])
+            for w in box.inner.winfo_children():
+                w.destroy()
+            for iid, values in rows:
+                sheet, svc, info = (list(map(str, values)) + ["", "", ""])[:3]
+                card = ttk.Frame(box.inner, style="Card.TFrame", padding=(10, 8))
+                card.pack(fill="x", pady=(0, 6))
+                wrap = max(width - 60, 200)
+                if str(iid).isdigit():
+                    ttk.Label(card, text=f"{sheet} · {svc}", font="AppBold", wraplength=wrap,
+                              justify="left").pack(anchor="w")
+                ttk.Label(card, text=info, wraplength=wrap, justify="left").pack(anchor="w")
+                if str(iid).isdigit():
+                    ttk.Button(card, text="Открыть таблицу ↗", style="Small.TButton",
+                               command=lambda i=iid: self._goto_rate(i)).pack(anchor="e", pady=(4, 0))
+            box.canvas.yview_moveto(0)
+            if tuple(rows) != getattr(self, "_cards_shown", None):   # выезжают только новые ставки
+                self._cards_shown = tuple(rows)
+                for n, card in enumerate(box.inner.winfo_children()[:6]):
+                    self._slide_in(card, n * 40)
+            box.place(x=0, y=0, relwidth=1, relheight=1)
+            box.lift()
+            box.update_idletasks()
+        # высоту блока задаёт скрытая таблица: подгоняем число её строк под карточки
+        row_h = int(ttk.Style(self.root).lookup("Treeview", "rowheight") or 24)
+        need = max(2, min(box.inner.winfo_reqheight() // row_h, 8))
+        if int(tree.cget("height")) != need:
+            tree.configure(height=need)
+
+    def _slide_in(self, card, delay=0, step=0):
+        if not card.winfo_exists():
+            return
+        offsets = (48, 34, 23, 15, 9, 4, 1, 0)
+        card.pack_configure(padx=(offsets[step], 0))
+        if step < len(offsets) - 1:
+            self.root.after(delay or 18, self._slide_in, card, 0, step + 1)
+
+    def _goto_rate(self, iid):
+        import webbrowser
+        self.tree_rate.selection_set(iid)
+        rec = self.current_rate = self.rates[int(iid)]
+        if rec.get("book_id"):
+            webbrowser.open(self._sheet_row_url(rec))
+        else:
+            self.open_rate()
+
     def open_rate(self):
         rec = self.current_rate
         sel = self.tree_rate.selection()
@@ -10691,7 +10820,7 @@ if __name__ == "__main__":
         faulthandler.dump_traceback_later(1.5, file=hang_file)
         root.after(1000, heartbeat)
 
-    hang_file.write(f"--- запуск, шаг 4 {time.strftime('%d.%m %H:%M:%S')} ---\n")
+    hang_file.write(f"--- запуск, шаг 9 {time.strftime('%d.%m %H:%M:%S')} ---\n")
     hang_file.flush()
     heartbeat()
     App(root)
