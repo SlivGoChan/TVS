@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1130"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1135"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -5660,7 +5660,7 @@ class App:
             if h < 150:
                 return
             need = int(win * (self._sash_ratio or 0.33))
-            need = max(120, min(need, h - 370))
+            need = max(120, min(need, h - 440))
             if abs(self.pw.sashpos(0) - need) > 2:
                 self.pw.sashpos(0, need)
         except (tk.TclError, AttributeError):
@@ -10190,7 +10190,10 @@ class App:
     def _draw_rate_cards(self):
         box, tree = self.rate_cards, self.tree_rate
         if self._mode() == "Купер":      # там длинный список тарифов, таблица удобнее
-            box.place_forget()
+            box.grid_remove()
+            for w in getattr(self, "_rate_hidden", []):
+                w.grid()
+            self._rate_hidden = []
             self._cards_sign = None
             return
         rows = [(i, tree.item(i, "values")) for i in tree.get_children()]
@@ -10204,7 +10207,7 @@ class App:
             for iid, values in rows:
                 sheet, svc, info = (list(map(str, values)) + ["", "", ""])[:3]
                 card = ttk.Frame(box.inner, style="Card.TFrame", padding=(10, 8))
-                card.pack(fill="x", pady=(0, 6))
+                card.pack(fill="x", pady=(0, 4))
                 wrap = max(width - 60, 200)
                 if str(iid).isdigit():
                     head = ttk.Frame(card)
@@ -10220,14 +10223,24 @@ class App:
                 self._cards_shown = tuple(rows)
                 for n, card in enumerate(box.inner.winfo_children()[:6]):
                     self._slide_in(card, n * 40)
-            box.place(x=0, y=0, relwidth=1, relheight=1)
-            box.lift()
+            box.grid(row=0, column=0, sticky="nsew")
             box.update_idletasks()
-        # высоту блока задаёт скрытая таблица: подгоняем число её строк под карточки
-        row_h = int(ttk.Style(self.root).lookup("Treeview", "rowheight") or 24)
-        need = max(1, min(-(-(box.inner.winfo_reqheight() - row_h) // row_h), 5))
-        if int(tree.cget("height")) != need:
-            tree.configure(height=need)
+        # таблицу и её полосы убираем, чтобы блок был ровно по высоте карточек
+        hidden = getattr(self, "_rate_hidden", [])
+        for w in box.master.grid_slaves():
+            if w is not box:
+                w.grid_remove()
+                if w not in hidden:
+                    hidden.append(w)
+        self._rate_hidden = hidden
+        need = box.inner.winfo_reqheight()
+        height = max(40, min(need, 150))        # больше 150 точек — прокрутка
+        if int(box.canvas.cget("height")) != height:
+            box.canvas.configure(height=height)
+        if need <= height:
+            box.vsb.pack_forget()
+        elif not box.vsb.winfo_ismapped():
+            box.vsb.pack(side="right", fill="y", before=box.canvas)
 
     @staticmethod
     def _short_rate(info):
@@ -10833,7 +10846,7 @@ if __name__ == "__main__":
         faulthandler.dump_traceback_later(1.5, file=hang_file)
         root.after(1000, heartbeat)
 
-    hang_file.write(f"--- запуск, шаг 10 {time.strftime('%d.%m %H:%M:%S')} ---\n")
+    hang_file.write(f"--- запуск, шаг 11 {time.strftime('%d.%m %H:%M:%S')} ---\n")
     hang_file.flush()
     heartbeat()
     App(root)
