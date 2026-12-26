@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1708"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.2207"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -666,6 +666,13 @@ def round_buttons(style, t):
     style.layout("Card.TFrame", [(keys, {"sticky": "nswe"})])
     style.configure("Card.TFrame", background=bg)
 
+    # вкладки настроек в цветах темы
+    style.configure("TNotebook", background=bg, bordercolor=bg, lightcolor=bg, darkcolor=bg)
+    style.configure("TNotebook.Tab", background=t["btn"], foreground=t["muted"], padding=(10, 6),
+                    bordercolor=bg, lightcolor=t["btn"], darkcolor=t["btn"])
+    style.map("TNotebook.Tab", background=[("selected", t["accent"])], foreground=[("selected", t["accent_fg"])],
+              lightcolor=[("selected", t["accent"])], darkcolor=[("selected", t["accent"])])
+
     # подложки таблиц и полосы «База актуальна»
     banner = str(style.lookup("Banner.TFrame", "background") or t["field"])
     for style_name, color, pad, inner in (
@@ -725,6 +732,12 @@ def calm(widget, func, ms=140):
                 func(event)
         job[0] = widget.after(ms, run)
     return later
+
+
+def char_px():
+    """Ширина одной цифры текущим шрифтом: в этих единицах хранятся ширины колонок."""
+    import tkinter.font as tkfont
+    return max(1, tkfont.nametofont("AppBold").measure("0"))
 
 
 def apply_theme(root, name):
@@ -5884,6 +5897,17 @@ class App:
         body.pack(fill="both", expand=True)
         # настройки разложены по вкладкам: что где лежит — видно сразу
         nb = ttk.Notebook(body)
+
+        def fit_settings():     # окно настроек по ширине вкладок при любом шрифте
+            if not w.winfo_exists():
+                return
+            import tkinter.font as tkfont
+            font = tkfont.nametofont("AppBold")
+            tabs = sum(font.measure(nb.tab(i, "text")) + 26 for i in nb.tabs()) + 50
+            wide = min(max(820, tabs, w.winfo_reqwidth()), w.winfo_screenwidth() - 40)
+            high = min(max(560, w.winfo_reqheight()), w.winfo_screenheight() - 90)
+            w.geometry(f"{wide}x{high}+20+20")
+        w.after(80, fit_settings)
         nb.pack(side="top", fill="both", expand=True)
 
         def _tab(title):
@@ -7544,7 +7568,7 @@ class App:
             cols = list(tree["columns"])
             now = [int(tree.column(c, "width")) for c in cols]
             if now != getattr(tree, "_before", now):
-                save_size("cols:" + "|".join(cols), dict(zip(cols, now)))
+                save_size("colz:" + "|".join(cols), {c: w / char_px() for c, w in zip(cols, now)})
 
         tree.bind("<ButtonPress-1>", col_press, add="+")
         tree.bind("<ButtonRelease-1>", col_release, add="+")
@@ -7552,10 +7576,19 @@ class App:
         def fit_all(_e=None):
             try:
                 cols = list(tree["columns"])
-                mine = load_sizes().get("cols:" + "|".join(cols))
+                mine = load_sizes().get("colz:" + "|".join(cols))
                 if mine:
-                    for c in cols:
-                        tree.column(c, width=int(mine.get(c, 60)))
+                    # под текущий шрифт, не уже заголовка; в широком окне растягиваются пропорционально
+                    import tkinter.font as tkfont
+                    bold, one = tkfont.nametofont("AppBold"), char_px()
+                    shown = list(tree["displaycolumns"])
+                    if shown == ["#all"]:
+                        shown = cols
+                    want = {c: max(int(mine.get(c, 8) * one), bold.measure(tree.heading(c, "text")) + 14)
+                            for c in shown}
+                    k = max(1.0, (tree.winfo_width() - 4) / max(1, sum(want.values())))
+                    for c, w in want.items():
+                        tree.column(c, width=int(w * k))
                     return
                 avail = tree.winfo_width() - 4
                 if avail < 100:
