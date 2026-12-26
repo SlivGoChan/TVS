@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1135"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1142"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -684,6 +684,25 @@ def round_buttons(style, t):
                         lightcolor=t["btn"], darkcolor=t["btn"], arrowcolor=t["muted"])
         style.map(bar, background=[("disabled", t["field"]), ("active", t["sel"])],
                   arrowcolor=[("disabled", t["field"])])
+
+
+def load_sizes():
+    """Размеры, выставленные мышью: ширины колонок и высота списка."""
+    try:
+        with open(os.path.join(BASE, "sizes.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_size(key, value):
+    data = load_sizes()
+    data[key] = value
+    try:
+        with open(os.path.join(BASE, "sizes.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except OSError:
+        pass
 
 
 def apply_theme(root, name):
@@ -3995,7 +4014,6 @@ class App:
         brand.grid(row=0, column=0, sticky="ew")
         # шапка: круглый значок и название, под ними разделы
         badge = tk.Canvas(brand, width=40, height=40, highlightthickness=0, bd=0)
-        badge.pack(side="left", padx=(0, 10))
 
         def draw_badge(_e=None):
             st = ttk.Style(root)
@@ -4007,7 +4025,7 @@ class App:
         draw_badge()
         badge.bind("<<ThemeChanged>>", draw_badge)
         names = ttk.Frame(brand)
-        names.pack(side="left")
+        brand.configure(height=1)
         ttk.Label(names, text=APP_NAME, style="Title.TLabel").pack(anchor="w")
         ttk.Label(names, text="Подбор вакансий", style="Muted.TLabel").pack(anchor="w")
 
@@ -5659,8 +5677,11 @@ class App:
             h, win = self.pw.winfo_height(), self.root.winfo_height()
             if h < 150:
                 return
-            need = int(win * (self._sash_ratio or 0.33))
-            need = max(120, min(need, h - 440))
+            mine = load_sizes().get("list")
+            if mine:
+                need = max(120, min(int(mine), h - 200))
+            else:
+                need = max(120, min(int(win * 0.3), h - 480))
             if abs(self.pw.sashpos(0) - need) > 2:
                 self.pw.sashpos(0, need)
         except (tk.TclError, AttributeError):
@@ -5674,6 +5695,7 @@ class App:
         try:
             if not self._wide and len(self.pw.panes()) == 2:
                 self._sash_ratio = round(self.pw.sashpos(0) / max(1, self.root.winfo_height()), 4)
+                save_size("list", self.pw.sashpos(0))
                 self._save_config()
         except (tk.TclError, AttributeError):
             pass
@@ -7423,9 +7445,26 @@ class App:
                 base[c] = int(tree.column(c, "width"))
                 mins[c] = int(tree.column(c, "minwidth"))
 
+        def col_press(e):
+            tree._before = [int(tree.column(c, "width")) for c in tree["columns"]]
+
+        def col_release(e):
+            cols = list(tree["columns"])
+            now = [int(tree.column(c, "width")) for c in cols]
+            if now != getattr(tree, "_before", now):
+                save_size("cols:" + "|".join(cols), dict(zip(cols, now)))
+
+        tree.bind("<ButtonPress-1>", col_press, add="+")
+        tree.bind("<ButtonRelease-1>", col_release, add="+")
+
         def fit_all(_e=None):
             try:
                 cols = list(tree["columns"])
+                mine = load_sizes().get("cols:" + "|".join(cols))
+                if mine:
+                    for c in cols:
+                        tree.column(c, width=int(mine.get(c, 60)))
+                    return
                 avail = tree.winfo_width() - 4
                 if avail < 100:
                     return
@@ -10846,7 +10885,7 @@ if __name__ == "__main__":
         faulthandler.dump_traceback_later(1.5, file=hang_file)
         root.after(1000, heartbeat)
 
-    hang_file.write(f"--- запуск, шаг 11 {time.strftime('%d.%m %H:%M:%S')} ---\n")
+    hang_file.write(f"--- запуск, шаг 12 {time.strftime('%d.%m %H:%M:%S')} ---\n")
     hang_file.flush()
     heartbeat()
     App(root)
