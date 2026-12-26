@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1142"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1148"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -686,13 +686,19 @@ def round_buttons(style, t):
                   arrowcolor=[("disabled", t["field"])])
 
 
+_SIZES = None
+
+
 def load_sizes():
     """Размеры, выставленные мышью: ширины колонок и высота списка."""
-    try:
-        with open(os.path.join(BASE, "sizes.json"), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    global _SIZES
+    if _SIZES is None:
+        try:
+            with open(os.path.join(BASE, "sizes.json"), encoding="utf-8") as f:
+                _SIZES = json.load(f)
+        except (OSError, ValueError):
+            _SIZES = {}
+    return _SIZES
 
 
 def save_size(key, value):
@@ -4071,16 +4077,16 @@ class App:
                 return
             if not state["w"]:
                 state["x"], state["w"] = x, w
-            state["x"] += (x - state["x"]) * .3
-            state["w"] += (w - state["w"]) * .3
-            done = abs(x - state["x"]) < 1 and abs(w - state["w"]) < 1
+            state["x"] += (x - state["x"]) * .5
+            state["w"] += (w - state["w"]) * .5
+            done = abs(x - state["x"]) < 6 and abs(w - state["w"]) < 6
             if done:
                 state["x"], state["w"] = x, w
             slider.configure(bg=ttk.Style(root).lookup("NavLineOn.TFrame", "background"))
             slider.place(x=int(state["x"]), rely=1, y=-2, width=int(state["w"]), height=2)
             slider.lift()
             if not done:
-                state["job"] = root.after(15, slide)
+                state["job"] = root.after(16, slide)
         nav.bind("<Configure>", lambda e: root.after_idle(slide))
 
         def mark_nav(*_):
@@ -10224,7 +10230,7 @@ class App:
             log(f"Карточки ставок: {e}")
             self.rate_cards.place_forget()
             return
-        self.root.after(400, self._sync_rate_cards)
+        self.root.after(600, self._sync_rate_cards)
 
     def _draw_rate_cards(self):
         box, tree = self.rate_cards, self.tree_rate
@@ -10258,10 +10264,6 @@ class App:
                 ttk.Label(card, text=self._short_rate(info), wraplength=wrap,
                           justify="left").pack(anchor="w", pady=(4, 0))
             box.canvas.yview_moveto(0)
-            if tuple(rows) != getattr(self, "_cards_shown", None):   # выезжают только новые ставки
-                self._cards_shown = tuple(rows)
-                for n, card in enumerate(box.inner.winfo_children()[:6]):
-                    self._slide_in(card, n * 40)
             box.grid(row=0, column=0, sticky="nsew")
             box.update_idletasks()
         # таблицу и её полосы убираем, чтобы блок был ровно по высоте карточек
@@ -10291,14 +10293,6 @@ class App:
         parts = [p.strip() for p in info.split("|")]
         kind = next((p for p in parts if p.upper() in ("ГМ", "СМ", "МФ")), "")
         return (kind + "   " if kind else "") + "  ·  ".join(f"{n} ур: {v}" for v, n in pairs)
-
-    def _slide_in(self, card, delay=0, step=0):
-        if not card.winfo_exists():
-            return
-        offsets = (48, 34, 23, 15, 9, 4, 1, 0)
-        card.pack_configure(padx=(offsets[step], 0))
-        if step < len(offsets) - 1:
-            self.root.after(delay or 18, self._slide_in, card, 0, step + 1)
 
     def _goto_rate(self, iid):
         import webbrowser
@@ -10877,17 +10871,8 @@ except ImportError:
 if __name__ == "__main__":
     log(f"=== Запуск sheets_search {APP_VERSION} ===")
     root = tk.Tk()
-    # диагностика: если окно не отвечает дольше 3 секунд, в hang.log пишется строка, где оно застряло
-    import faulthandler
-    hang_file = open(os.path.join(BASE, "hang.log"), "a", encoding="utf-8")
-
-    def heartbeat():
-        faulthandler.dump_traceback_later(1.5, file=hang_file)
-        root.after(1000, heartbeat)
-
-    hang_file.write(f"--- запуск, шаг 12 {time.strftime('%d.%m %H:%M:%S')} ---\n")
-    hang_file.flush()
-    heartbeat()
+    started = time.perf_counter()
     App(root)
+    log(f"Запуск: окно построено за {time.perf_counter() - started:.1f} с")
+    root.after(50, lambda: log(f"Запуск: окно отвечает через {time.perf_counter() - started:.1f} с"))
     root.mainloop()
-    faulthandler.cancel_dump_traceback_later()
