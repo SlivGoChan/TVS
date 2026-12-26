@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1124"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1130"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -5660,7 +5660,7 @@ class App:
             if h < 150:
                 return
             need = int(win * (self._sash_ratio or 0.33))
-            need = max(120, min(need, h - 120))
+            need = max(120, min(need, h - 370))
             if abs(self.pw.sashpos(0) - need) > 2:
                 self.pw.sashpos(0, need)
         except (tk.TclError, AttributeError):
@@ -10207,12 +10207,14 @@ class App:
                 card.pack(fill="x", pady=(0, 6))
                 wrap = max(width - 60, 200)
                 if str(iid).isdigit():
-                    ttk.Label(card, text=f"{sheet} · {svc}", font="AppBold", wraplength=wrap,
-                              justify="left").pack(anchor="w")
-                ttk.Label(card, text=info, wraplength=wrap, justify="left").pack(anchor="w")
-                if str(iid).isdigit():
-                    ttk.Button(card, text="Открыть таблицу ↗", style="Small.TButton",
-                               command=lambda i=iid: self._goto_rate(i)).pack(anchor="e", pady=(4, 0))
+                    head = ttk.Frame(card)
+                    head.pack(fill="x")
+                    ttk.Button(head, text="Таблица ↗", style="Small.TButton",
+                               command=lambda i=iid: self._goto_rate(i)).pack(side="right")
+                    ttk.Label(head, text=f"{sheet} · {svc}", font="AppBold", justify="left",
+                              wraplength=max(wrap - 110, 160)).pack(side="left")
+                ttk.Label(card, text=self._short_rate(info), wraplength=wrap,
+                          justify="left").pack(anchor="w", pady=(4, 0))
             box.canvas.yview_moveto(0)
             if tuple(rows) != getattr(self, "_cards_shown", None):   # выезжают только новые ставки
                 self._cards_shown = tuple(rows)
@@ -10223,9 +10225,20 @@ class App:
             box.update_idletasks()
         # высоту блока задаёт скрытая таблица: подгоняем число её строк под карточки
         row_h = int(ttk.Style(self.root).lookup("Treeview", "rowheight") or 24)
-        need = max(2, min(box.inner.winfo_reqheight() // row_h, 8))
+        need = max(1, min(-(-(box.inner.winfo_reqheight() - row_h) // row_h), 5))
         if int(tree.cget("height")) != need:
             tree.configure(height=need)
+
+    @staticmethod
+    def _short_rate(info):
+        """«… | 273 | 1ур_название | 314 | 2ур_название» -> «ГМ   1 ур: 273 · 2 ур: 314»."""
+        import re
+        pairs = re.findall(r"(\d+(?:[.,]\d+)?)\s*\|\s*(\d)\s*ур_", info)
+        if len(pairs) < 2:
+            return info
+        parts = [p.strip() for p in info.split("|")]
+        kind = next((p for p in parts if p.upper() in ("ГМ", "СМ", "МФ")), "")
+        return (kind + "   " if kind else "") + "  ·  ".join(f"{n} ур: {v}" for v, n in pairs)
 
     def _slide_in(self, card, delay=0, step=0):
         if not card.winfo_exists():
@@ -10820,7 +10833,7 @@ if __name__ == "__main__":
         faulthandler.dump_traceback_later(1.5, file=hang_file)
         root.after(1000, heartbeat)
 
-    hang_file.write(f"--- запуск, шаг 9 {time.strftime('%d.%m %H:%M:%S')} ---\n")
+    hang_file.write(f"--- запуск, шаг 10 {time.strftime('%d.%m %H:%M:%S')} ---\n")
     hang_file.flush()
     heartbeat()
     App(root)
