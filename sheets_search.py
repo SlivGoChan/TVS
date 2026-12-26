@@ -41,6 +41,7 @@ from googleapiclient.discovery import build
 # При первом запуске откроется браузер для входа в Google-аккаунт,
 # после этого создастся token.json и вход больше не нужен.
 # Запуск: python sheets_search.py
+# Запуск: python sheets_search.py
 
 # ---------------- НАСТРОЙКИ ----------------
 SPREADSHEETS = {
@@ -359,7 +360,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1444"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1613"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -709,6 +710,22 @@ def save_size(key, value):
             json.dump(data, f)
     except OSError:
         pass
+
+
+def calm(widget, func, ms=140):
+    """Пока окно тянут или идёт анимация Windows, ждём; пересчитываем один раз в конце."""
+    job = [None]
+
+    def later(event=None):
+        if job[0]:
+            widget.after_cancel(job[0])
+
+        def run():
+            job[0] = None
+            if widget.winfo_exists():
+                func(event)
+        job[0] = widget.after(ms, run)
+    return later
 
 
 def apply_theme(root, name):
@@ -3875,7 +3892,7 @@ class ScrollFrame(ttk.Frame):
         total = float(box[3])
         running = getattr(self, "_goal", None) is not None
         start = self._goal if running else self.canvas.yview()[0] * total
-        self._goal = max(0.0, min(total - self.canvas.winfo_height(), start - e.delta / 120 * 60))
+        self._goal = max(0.0, min(total - self.canvas.winfo_height(), start - e.delta / 120 * 36))
         if not running:
             self._glide(total)
 
@@ -3907,7 +3924,7 @@ def smooth_tree_wheel(root):
     def wheel(e):
         tree = e.widget
         running = tree in left
-        left[tree] = max(-12, min(12, left.get(tree, 0) - int(e.delta / 120) * 3))
+        left[tree] = max(-12, min(12, left.get(tree, 0) - int(e.delta / 120)))
         if not running:
             step(tree)
         return "break"
@@ -4221,8 +4238,8 @@ class App:
             _w.bind("<Button-1>", lambda e: self._banner_click())
         self.banner_info.configure(justify="right")
         self.banner_info.grid(row=0, column=1, sticky="e", padx=(12, 0))
-        self.banner.bind("<Configure>", lambda e: self.banner_info.configure(
-            wraplength=max(150, e.width - self.banner_lbl.winfo_reqwidth() - 50)))
+        self.banner.bind("<Configure>", calm(self.root, lambda e: self.banner_info.configure(
+            wraplength=max(150, e.width - self.banner_lbl.winfo_reqwidth() - 50))))
         self.banner_bar = ttk.Progressbar(self.banner, mode="indeterminate",
                                           style="Banner.Horizontal.TProgressbar")
         self.banner_bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(5, 0))
@@ -4281,8 +4298,7 @@ class App:
         self.cb_metro = ttk.Combobox(filt, textvariable=self.f_metro, width=12,
                                      postcommand=self._fill_metro)
         self._layout_metro()
-        filt.bind("<Configure>", lambda e: self.lbl_geo.configure(wraplength=max(110, int(e.width * 0.28))))
-
+        filt.bind("<Configure>", calm(self.root, lambda e: self.lbl_geo.configure(wraplength=max(110, int(e.width * 0.28)))))
         self._build_leads_view()
 
         # ----- три блока в одной панели: границы между ними можно тянуть мышью -----
@@ -4437,7 +4453,7 @@ class App:
                 for wdg in (ttl, lbl):
                     wdg.bind("<Button-1>", lambda e, k_=key, t_=title: self._copy_field(k_, t_))
         self._hide_warn()
-        self.key_scroll.canvas.bind("<Configure>", lambda e: self._rewrap_keys(e.width), add="+")
+        self.key_scroll.canvas.bind("<Configure>", calm(self.root, lambda e: self._rewrap_keys(e.width)), add="+")
         # правый клик по адресу (в карточке, в списке или на кнопке «Адрес») — открыть на карте, ничего лишнего на экране
         self._addr_menu = tk.Menu(self.root, tearoff=0)
         self._addr_menu.add_command(label="Открыть в 2ГИС", command=lambda: self.open_address_map("2gis"))
@@ -4474,8 +4490,7 @@ class App:
         self.status = ttk.Label(btns, text="", style="Muted.TLabel", wraplength=560,
                                 justify="left")
         self.status.grid(row=2, column=0, columnspan=5, sticky="w", padx=2, pady=(6, 8))
-        btns.bind("<Configure>", lambda e: self.status.configure(wraplength=max(200, e.width - 20)))
-
+        btns.bind("<Configure>", calm(self.root, lambda e: self.status.configure(wraplength=max(200, e.width - 20))))
         # ----- масштаб шрифта вместе с размером окна -----
         self._scale = 0.0
         self._rescale_id = None
@@ -5773,7 +5788,7 @@ class App:
         self._geo_save_id = self.root.after(1500, self._save_window_state)
         if self._rescale_id:
             self.root.after_cancel(self._rescale_id)
-        self._rescale_id = self.root.after(120, self._apply_scale)
+        self._rescale_id = self.root.after(320, self._apply_scale)
 
     def _rewrap_keys(self, width=None):
         """Ширина переноса текста: левая и правая колонки — по половине окна, длинные поля — на всю."""
@@ -7551,7 +7566,7 @@ class App:
                     tree.column(fill_col, width=int(tree.column(fill_col, "width")) + free)
             except tk.TclError:
                 pass
-        tree.bind("<Configure>", fit, add="+")
+        tree.bind("<Configure>", calm(tree, fit), add="+")
         tree._fitstate = (base, mins, weights if weights is not None else {}, fit)
 
         def hwheel(e):
@@ -10287,7 +10302,11 @@ class App:
             return
         rows = [(i, tree.item(i, "values")) for i in tree.get_children()]
         width = box.master.winfo_width()
-        sign = (tuple(rows), width // 20, self.t["bg"])
+        if width != getattr(self, "_cards_width", width):      # окно ещё меняется
+            self._cards_width = width
+            return
+        self._cards_width = width
+        sign = (tuple(rows), width // 60, self.t["bg"])
         if sign != self._cards_sign:
             self._cards_sign = sign
             box.canvas.configure(bg=self.t["bg"])
