@@ -364,7 +364,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.2333"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.27.0014"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -9857,7 +9857,15 @@ class App:
             self._audit_note = rate_note
             return
         self._refresh_key_labels()
-        self.root.after_idle(lambda: self.key_scroll.canvas.yview_moveto(0))
+        # карточка остаётся там, куда её прокрутили: при смене вакансии наверх не прыгаем
+        cv = self.key_scroll.canvas
+
+        def keep_scroll(y=cv.canvasy(0)):
+            box = cv.bbox("all")
+            if box and box[3] > 0:
+                cv.configure(scrollregion=box)
+                cv.yview_moveto(y / box[3])
+        self.root.after_idle(keep_scroll)
 
         # список ставок
         self.tree_rate.delete(*self.tree_rate.get_children())
