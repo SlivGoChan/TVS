@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1148"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1329"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3868,7 +3868,51 @@ class ScrollFrame(ttk.Frame):
         self.bind("<Leave>", lambda e: self.canvas.unbind_all("<MouseWheel>"))
 
     def _wheel(self, e):
-        self.canvas.yview_scroll(int(-e.delta / 120), "units")
+        # плавно: запоминаем, куда ехать, и подъезжаем небольшими шагами
+        box = self.canvas.bbox("all")
+        if not box or box[3] <= self.canvas.winfo_height():
+            return
+        total = float(box[3])
+        running = getattr(self, "_goal", None) is not None
+        start = self._goal if running else self.canvas.yview()[0] * total
+        self._goal = max(0.0, min(total - self.canvas.winfo_height(), start - e.delta / 120 * 60))
+        if not running:
+            self._glide(total)
+
+    def _glide(self, total):
+        now = self.canvas.yview()[0] * total
+        step = (self._goal - now) * .35
+        if abs(self._goal - now) < 3:
+            self.canvas.yview_moveto(self._goal / total)
+            self._goal = None
+            return
+        self.canvas.yview_moveto((now + step) / total)
+        self.after(16, self._glide, total)
+
+
+def smooth_tree_wheel(root):
+    """В таблицах tkinter прокрутка только по строкам: проходим их по одной, а не рывком по три."""
+    left = {}
+
+    def step(tree):
+        n = left.get(tree, 0)
+        if not n or not tree.winfo_exists():
+            left.pop(tree, None)
+            return
+        way = 1 if n > 0 else -1
+        tree.yview_scroll(way, "units")
+        left[tree] = n - way
+        root.after(22, step, tree)
+
+    def wheel(e):
+        tree = e.widget
+        running = tree in left
+        left[tree] = max(-12, min(12, left.get(tree, 0) - int(e.delta / 120) * 3))
+        if not running:
+            step(tree)
+        return "break"
+
+    root.bind_class("Treeview", "<MouseWheel>", wheel)
 
 
 class App:
@@ -10873,6 +10917,7 @@ if __name__ == "__main__":
     root = tk.Tk()
     started = time.perf_counter()
     App(root)
+    smooth_tree_wheel(root)
     log(f"Запуск: окно построено за {time.perf_counter() - started:.1f} с")
     root.after(50, lambda: log(f"Запуск: окно отвечает через {time.perf_counter() - started:.1f} с"))
     root.mainloop()
