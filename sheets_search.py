@@ -107,6 +107,8 @@ _LVL_PATTERNS = (
     re.compile(r"чтс\s*(?:№|n)?\s*[:=\-–—]?\s*" + _LV + _LV_END, _RI),
     # «5 ЧТС», «5 тариф»
     re.compile(r"(?<![\d.,/:])" + _LV + r"(?!\d)\s*(?:-?\s*(?:й|ый|ой))?\s*(?:чтс|тариф\w*)", _RI),
+    # «уровень старый - 3», «старый уровень: 3», «старый - 3»
+    re.compile(r"(?:ур(?:\.|ов\w*)\s*(?:оплаты\s*)?)?стар(?:ый|ому|ого|ой)\s*(?:ур(?:\.|ов\w*)\s*(?:оплаты\s*)?)?[:=\-–—]?\s*" + _LV + _LV_END, _RI),
     # «уровень указан старый (новый 8)», «НОВЫЙ 7 УР», «новый уровень 7»
     re.compile(r"нов\w*\s*(?:ур(?:\.|ов\w*)\s*(?:оплаты\s*)?)?[:=\-–—]?\s*" + _LV + _LV_END, _RI),
 )
@@ -125,6 +127,7 @@ _TAG_PATTERNS = (
         r"|(?:через|после)\s+(?:\d+\s+)?(?:недел|месяц|испытат|стажир)\w*", _RI)),
     ("после адаптации", re.compile(r"адаптац\w+|испытательн\w+|стажировк\w+|переведен\w*\s+на", _RI)),
     ("новый уровень", re.compile(r"нов\w+\s+ур(?:\.|ов\w*)|по[\s-]нов\w+", _RI)),
+    ("старый уровень", re.compile(r"стар\w+\s+ур(?:\.|ов\w*)|ур(?:\.|ов\w*)\s+стар\w+", _RI)),
     ("ночь", re.compile(r"(?<![а-я])ночь\w*|ночн\w+", _RI)),
     ("СМЗ", re.compile(r"(?<![а-я])смз(?![а-я])|самозанят\w*", _RI)),
 )
@@ -245,6 +248,8 @@ def comment_level_items(text):
         # границы: предыдущий и следующий найденный уровень
         lo = max([m_[1] for m_ in merged if m_[1] <= st and m_ is not merged[i]] + [0])
         hi = min([m_[0] for m_ in merged if m_[0] >= en and m_ is not merged[i]] + [len(t)])
+        if not extra and re.search(r"стар(?:ый|ому|ого|ой)", t[st:en], _RI):
+            extra = "старый уровень"
         hint = extra or _level_hint(t, st, en, lo, hi, is_new=bool(re.match(r"нов", t[st:en], _RI)))
         item = (lv, hint)
         if item in out:
@@ -359,7 +364,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.2244"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.2333"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -4233,7 +4238,7 @@ class App:
         self.entry_tk.bind("<KeyRelease>", self.on_key)
         self.entry_tk.bind("<Escape>", lambda e: self.query_tk.set("") or self.search_vacancies())
         self.entry_tk.bind("<Return>", lambda e: self.search_vacancies())
-        hint = ttk.Label(sf, text="Адрес, город или ссылка Авито — напр.: Красноярск 9 Мая", style="Hint.TLabel",
+        hint = ttk.Label(sf, text="Адрес, город или ссылка Авито", anchor="w", style="Hint.TLabel",
                          cursor="xterm")
         hint.bind("<Button-1>", lambda e: self.entry.focus_set())
 
@@ -4241,7 +4246,7 @@ class App:
             if self.query.get():
                 hint.place_forget()
             else:
-                hint.place(in_=self.entry, x=16, rely=0.5, anchor="w")
+                hint.place(in_=self.entry, x=16, rely=0.5, anchor="w", relwidth=1.0, width=-30)
         self.query.trace_add("write", _hint)
         _hint()
         self.entry.bind("<KeyRelease>", self.on_key)
