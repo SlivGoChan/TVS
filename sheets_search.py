@@ -359,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1650"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1708"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2975,9 +2975,29 @@ MANUAL_TEMPLATE = """# Ручные районы. Одна строка = одн
 # Смоленск ; 25 Сентября ул., 35а ; Заднепровский
 """
 _MANUAL_CACHE = [None, []]
+# районы, которых не находят карты; districts_manual.txt важнее этого списка
+BUILTIN_DISTRICTS = [
+    ('Санкт-Петербург', 'Колпино', 'Колпинский район'),
+    ('Санкт-Петербург', 'Шушары', 'Пушкинский район'),
+    ('Санкт-Петербург', 'Парголово', 'Выборгский район'),
+    ('Санкт-Петербург', 'Малое Карлино', 'Ломоносовский район'),
+    ('Ленинградская область', 'Тельман', 'Тосненский район'),
+    ('Ленинградская область', 'Усть-Луга', 'Кингисеппский район'),
+    ('Самара', 'Лопатино', 'Волжский район'),
+    ('Воронеж', 'Ямное', 'Рамонский район'),
+    ('Московская область', 'Отрадное', 'городской округ Красногорск'),
+    ('Московская область', 'Наро-Фоминск', 'Наро-Фоминский городской округ'),
+    ('Московская область', 'Малоярославец', 'Малоярославецкий район'),
+    ('Тверь', 'Черногубов', 'Калининский район'),
+]
 
 
 def manual_rules():
+    built = [(norm(c), fold_homoglyphs(norm(a)), d) for c, a, d in BUILTIN_DISTRICTS]
+    return _file_rules() + built
+
+
+def _file_rules():
     try:
         mt = os.path.getmtime(MANUAL_DISTRICTS_FILE)
     except OSError:
