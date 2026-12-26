@@ -41,7 +41,6 @@ from googleapiclient.discovery import build
 # При первом запуске откроется браузер для входа в Google-аккаунт,
 # после этого создастся token.json и вход больше не нужен.
 # Запуск: python sheets_search.py
-# Запуск: python sheets_search.py
 
 # ---------------- НАСТРОЙКИ ----------------
 SPREADSHEETS = {
@@ -360,7 +359,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.26.1613"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.26.1650"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -5288,7 +5287,11 @@ class App:
 
     def _show_leads(self, on):
         self._leads_view = on
+        extra = (self.mode_row, self.banner, self.btn_reload.master.master)
         if on:
+            for w in extra:
+                w.grid_remove()
+            self.btn_map.pack_forget()
             self.search_fr.grid_remove()
             self.filt_fr.grid_remove()
             self.pw.grid_remove()
@@ -5297,6 +5300,8 @@ class App:
             self.leads_in.focus_set()
         else:
             self.leads_fr.grid_remove()
+            for w in extra:
+                w.grid()
             self.search_fr.grid()
             self.filt_fr.grid()
             self.pw.grid()
@@ -5327,11 +5332,13 @@ class App:
         self.leads_in = tk.Text(inp, height=3, wrap="word", bg=t["field"], fg=t["fg"], relief="flat",
                                 insertbackground=t["fg"], padx=8, pady=6, font="AppSearch")
         self.leads_in.grid(row=1, column=0, sticky="ew")
-        ttk.Button(inp, text="Добавить", style="Accent.TButton",
-                   command=self._leads_add_from_input).grid(row=1, column=1, sticky="ns", padx=(8, 0))
-        ttk.Label(fr, text="Выберите проект и вставьте ссылку (или несколько) на лида — запись "
-                           "добавится сама. Дубли не добавляются.", style="Muted.TLabel", wraplength=560).grid(
-            row=2, column=0, sticky="w", pady=(4, 6))
+        ttk.Button(inp, text="Записать кандидата", style="Accent.TButton",
+                   command=self._leads_add_from_input).grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        hint = ttk.Label(fr, text="Выберите проект и вставьте ссылку (или несколько) на лида — запись "
+                                  "добавится сама. Дубли не добавляются.", style="Muted.TLabel",
+                         wraplength=420, justify="left")
+        hint.grid(row=2, column=0, sticky="w", pady=(6, 10))
+        fr.bind("<Configure>", lambda e: hint.configure(wraplength=max(200, e.width - 8)), add="+")
         # вставка = сразу запись; Enter тоже добавляет, Shift+Enter — новая строка
         self.leads_in.bind("<<Paste>>", lambda e: self.root.after(60, self._leads_add_from_input))
         self.leads_in.bind("<Return>", lambda e: (self._leads_add_from_input(), "break")[1])
