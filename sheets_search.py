@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.27.1859"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.27.2309"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3359,7 +3359,7 @@ def parse_avito_html(t):
 
 
 _NOT_STREET_WORDS = {"д", "дом", "г", "город", "р-н", "район"}
-_REGION_WORD = re.compile(r"(?i)област|(?<!\w)обл\.|край(?!\w)|республик|(?<!\w)респ\.|округ|"
+_REGION_WORD = re.compile(r"(?i)област|(?<!\w)обл\.|край(?!\w)|республика(?!\w)|(?<!\w)респ\.|округ|"
                           r"(?<!\w)(?:рф|россия)(?!\w)|^\s*\d{6}\s*$")
 
 
@@ -3370,7 +3370,7 @@ def street_query(addr):
     street_words = _ADDR_TYPE_WORDS - _NOT_STREET_WORDS
 
     def is_city(p):
-        return bool(re.match(r"(?i)\s*(?:г\.?|город|гор\.)\s*\S", p))
+        return bool(re.match(r"(?i)\s*(?:г\.\s*|г\s+|город\s+|гор\.\s*)\S", p))
 
     def is_house(p):
         return bool(re.fullmatch(r"(?i)\s*(?:д\.?|дом)?\s*\d+[а-яa-z]?(?:/\d+)?\s*", p))
@@ -3846,6 +3846,12 @@ _PIN_COLORS = {"0288d1": "синие", "3949ab": "тёмно-синие", "0097a
                "c2185b": "розовые", "9c27b0": "фиолетовые"}
 
 
+# цвета подписей в списке (чуть светлее, чем на карте, чтобы читались на тёмном фоне)
+_PIN_TEXT = {"0288d1": "#29a3e8", "3949ab": "#7986cb", "0097a7": "#26c6da", "0f9d58": "#2fbf71",
+             "a52714": "#e06055", "f57c00": "#ff9a2e", "e65100": "#ff7a33", "c2185b": "#ec5f94",
+             "9c27b0": "#c062d4"}
+
+
 def cooper_points_find(points, words):
     """Точки по городу из поиска: город в названии целым словом («Казань», но не «Казанская»).
     Если целиком не нашлось — по любой части названия и описания."""
@@ -3855,6 +3861,12 @@ def cooper_points_find(points, words):
     head = lambda p: norm((p["name"] or "").strip().split("\n")[0])
     found = [p for p in points if all(r.search(head(p)) for r in rxs)]
     return found or [p for p in points if all(w in norm(p["name"] + " " + p["desc"]) for w in words)]
+
+
+def cooper_pin_label(p):
+    color = (p.get("color") or "").lstrip("#").lower()
+    icon = p.get("icon") or "1899"
+    return f"{_PIN_COLORS.get(color, '')} {_PIN_SHAPES.get(icon, 'значок ' + icon)}".strip()
 
 
 def cooper_points_summary(found):
@@ -4278,7 +4290,8 @@ class App:
         self.tab_var.trace_add("write", mark_nav)
         mark_nav()
         self.btn_map = ttk.Button(brand, text="Карта Купер", style="Small.TButton",
-                                  command=self.open_map)
+                                  command=self.open_web_map)
+        self.btn_map.bind("<Button-3>", lambda e: self.open_map())     # прежняя встроенная карта
 
         # режимы + «Обновить»
         row1 = self.mode_row = ttk.Frame(top)
@@ -4530,12 +4543,18 @@ class App:
         key_fr.columnconfigure(0, weight=1, uniform="kcol")
         key_fr.columnconfigure(2, weight=1, uniform="kcol")
         col_left = ttk.Frame(key_fr)
-        col_left.grid(row=0, column=0, sticky="new")
-        ttk.Separator(key_fr, orient="vertical").grid(row=0, column=1, sticky="ns", padx=5)
+        col_left.grid(row=1, column=0, sticky="new")
+        ttk.Separator(key_fr, orient="vertical").grid(row=1, column=1, sticky="ns", padx=5)
+        # мигающая плашка для закрытой вакансии
+        self._closed_bar = tk.Label(key_fr, text="⛔ ВАКАНСИЯ ЗАКРЫТА", bg="#c62f3b", fg="#ffffff",
+                                    font="AppKeyBold", pady=4)
+        self._closed_bar.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        self._closed_bar.grid_remove()
+        self._closed_blink = None
         col_right = ttk.Frame(key_fr)
-        col_right.grid(row=0, column=2, sticky="new")
+        col_right.grid(row=1, column=2, sticky="new")
         col_wide = ttk.Frame(key_fr)
-        col_wide.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+        col_wide.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(4, 0))
         for fr_ in (col_left, col_right, col_wide):
             fr_.columnconfigure(1, weight=1)
 
@@ -4885,6 +4904,8 @@ class App:
                                            command=lambda: self._cooper_show("points"))
         self._coop_btn_rates.pack(side="left", padx=(0, 4))
         self._coop_btn_points.pack(side="left")
+        ttk.Button(bar, text="Карта", style="Small.TButton",
+                   command=self.open_web_map).pack(side="left", padx=(4, 0))
         rf = self._coop_rates_fr = ttk.Frame(self.pane2)
         rf.columnconfigure(0, weight=1)
         rf.rowconfigure(1, weight=1)
@@ -4907,8 +4928,13 @@ class App:
         fr = self._coop_fr = ttk.Frame(self.pane2)
         fr.columnconfigure(0, weight=1)
         fr.rowconfigure(1, weight=1)
-        self._coop_info = ttk.Label(fr, text="Загружаю точки…", justify="left")
-        self._coop_info.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        head = ttk.Frame(fr)
+        head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        self._coop_info = ttk.Label(head, text="Загружаю точки…", justify="left")
+        self._coop_info.pack(anchor="w")
+        self._coop_chips = ttk.Frame(head)          # фильтр по значкам
+        self._coop_chips.pack(anchor="w")
+        self._coop_kind = ""
         tree = self._coop_tree = ttk.Treeview(fr, show="tree", selectmode="browse", height=4)
         tree.grid(row=1, column=0, sticky="nsew")
         tree.column("#0", width=900, stretch=True)
@@ -4917,6 +4943,8 @@ class App:
         tree.configure(yscrollcommand=vsb.set)
         ttk.Button(fr, text="Копировать выбранную точку", style="Small.TButton",
                    command=self._cooper_copy_point).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        ttk.Button(fr, text="Показать на карте", style="Small.TButton",
+                   command=self._cooper_show_point).grid(row=2, column=0, sticky="e", pady=(4, 0))
         self._coop_points = None          # None — ещё не читали
         self._coop_loading = False
         self._coop_texts = {}
@@ -5037,7 +5065,22 @@ class App:
         words = self._query_words()
         found = cooper_points_find(self._coop_points, words)
         self._coop_btn_points.configure(text=f"Точки ({len(found)})")
-        self._coop_info.configure(text=f"Всего точек: {len(found)}\n{cooper_points_summary(found)}")
+        counts = {}
+        for p in found:
+            counts[cooper_pin_label(p)] = counts.get(cooper_pin_label(p), 0) + 1
+        if self._coop_kind not in counts:
+            self._coop_kind = ""
+        self._coop_info.configure(text=f"Всего точек: {len(found)}. Нажмите значок, чтобы увидеть только его адреса.")
+        for w in self._coop_chips.winfo_children():
+            w.destroy()
+        chips = [("", "все", len(found))] + [(k, k, n) for k, n in sorted(counts.items(), key=lambda x: -x[1])]
+        for i, (kind, title, n) in enumerate(chips):
+            ttk.Button(self._coop_chips, text=f"{title}: {n}",
+                       style="Accent.TButton" if kind == self._coop_kind else "Small.TButton",
+                       command=lambda k=kind: self._cooper_filter(k)).grid(
+                row=i // 3, column=i % 3, sticky="ew", padx=(0, 4), pady=(0, 3))
+        if self._coop_kind:
+            found = [p for p in found if cooper_pin_label(p) == self._coop_kind]
         tree = self._coop_tree
         tree.delete(*tree.get_children())
         self._coop_texts = {}
@@ -5045,11 +5088,82 @@ class App:
             lines = [x.strip() for x in f"{p['name']}\n{p['desc']}".split("\n") if x.strip()]
             if not lines:
                 continue
-            node = tree.insert("", "end", text=lines[0])
+            color = (p.get("color") or "").lstrip("#").lower()
+            tree.tag_configure("pin" + color, foreground=_PIN_TEXT.get(color, ""))
+            node = tree.insert("", "end", text=f"● {cooper_pin_label(p)} — {lines[0]}", tags=("pin" + color,))
             self._coop_texts[node] = "\n".join(lines)
             for line in lines[1:]:                 # маршрут и контакты — по нажатию на стрелку
                 child = tree.insert(node, "end", text=line)
                 self._coop_texts[child] = self._coop_texts[node]
+
+    # ---------- карта Купер: та же готовая Google-карта, что в расширении ----------
+    def _open_app_window(self, url):
+        """Отдельное окно браузера без вкладок и адресной строки. Нет Chrome/Edge — обычная вкладка."""
+        roots = [os.environ.get(x) for x in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+        tails = (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe",
+                 r"Yandex\YandexBrowser\Application\browser.exe")
+        for tail in tails:
+            for base in filter(None, roots):
+                exe = os.path.join(base, tail)
+                if os.path.exists(exe):
+                    try:
+                        subprocess.Popen([exe, f"--app={url}", "--window-size=900,800"])
+                        return
+                    except Exception:
+                        log("Не удалось открыть окно карты", exc=True)
+        webbrowser.open(url)
+
+    def _map_url(self, point=None):
+        url = "https://www.google.com/maps/d/viewer?mid=1_rqvEYSFbiTXfKsZwkhJtmRw8V2RcsY"
+        if point and point.get("coords"):
+            lat, lon = point["coords"][0]
+            url += f"&ll={lat},{lon}&z=16"
+        return url
+
+    def open_web_map(self):
+        url = self._map_url()
+        words = self._query_words()
+        if words and self._coop_points:       # набран город — открываем карту сразу на нём
+            at = [p["coords"][0] for p in cooper_points_find(self._coop_points, words) if p.get("coords")]
+            if at:
+                url += f"&ll={at[0][0]},{at[0][1]}&z=11"
+        if words and "&ll=" not in url:      # у точек города только адреса — спрашиваем, где он находится
+            city = " ".join(words)
+
+            def work():
+                target = url
+                try:
+                    req = urllib.request.Request(
+                        "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ru&q="
+                        + urllib.parse.quote(city), headers={"User-Agent": "TochnoVSrok/1.0"})
+                    with urllib.request.urlopen(req, timeout=6) as r:
+                        hit = json.load(r)
+                    if hit:
+                        target += f"&ll={float(hit[0]['lat'])},{float(hit[0]['lon'])}&z=11"
+                except Exception:
+                    log("Город на карте не определён", exc=True)
+                self._open_app_window(target)
+
+            threading.Thread(target=work, daemon=True).start()
+            return
+        self._open_app_window(url)
+
+    def _cooper_show_point(self):
+        sel = self._coop_tree.selection()
+        if not sel:
+            self.set_status("Сначала выберите точку в списке")
+            return
+        text = self._coop_texts.get(sel[0], "")
+        name = text.split("\n")[0]
+        point = next((p for p in self._coop_points if p["name"].strip().split("\n")[0].strip() == name), None)
+        if point and point.get("coords"):
+            self._open_app_window(self._map_url(point))
+        else:                                  # у точки в карте только адрес
+            self._open_app_window("https://www.google.com/maps/search/" + urllib.parse.quote(name))
+
+    def _cooper_filter(self, kind):
+        self._coop_kind = kind
+        self._cooper_points_refresh()
 
     def _cooper_copy_point(self):
         sel = self._coop_tree.selection()
@@ -8180,6 +8294,7 @@ class App:
         return None
 
     def reset_filters(self):
+        self._coop_kind = ""
         # Сбрасывает всё: улицу/адрес, должность, город и услугу.
         for aid in (self._after_id, getattr(self, "_after_svc", None)):
             if aid:
@@ -9135,8 +9250,26 @@ class App:
             parts.append(pl)
         self._clipboard("\n".join(parts))
 
+    def _blink_closed(self, light=True):
+        self._closed_bar.configure(bg="#c62f3b" if light else "#5c161c")
+        self._closed_blink = self.root.after(550, self._blink_closed, not light)
+
+    def _mark_closed(self, closed):
+        if closed:
+            self._closed_bar.grid()
+            if self._closed_blink is None:
+                self._blink_closed()
+        else:
+            self._closed_bar.grid_remove()
+            if self._closed_blink is not None:
+                self.root.after_cancel(self._closed_blink)
+                self._closed_blink = None
+
     def _refresh_key_labels(self):
         cooper = self._mode() == "Купер"
+        vac = getattr(self, "current_vac", None)
+        closed = bool(not cooper and self._key and vac and not rec_active(vac))
+        self._mark_closed(closed)
         for key, lbl in self.key_labels.items():
             if cooper and key != "выплаты":
                 lbl.grid_remove()
