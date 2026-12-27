@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.27.2309"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.27.2334"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -5107,14 +5107,17 @@ class App:
                 exe = os.path.join(base, tail)
                 if os.path.exists(exe):
                     try:
-                        subprocess.Popen([exe, f"--app={url}", "--window-size=900,800"])
+                        # свой чистый профиль: блокировщики и прочие расширения не ломают карту
+                        profile = os.path.join(os.environ.get("LOCALAPPDATA") or BASE, "TochnoVSrok", "map_profile")
+                        subprocess.Popen([exe, f"--app={url}", "--window-size=900,800", f"--user-data-dir={profile}",
+                                          "--disable-extensions", "--no-first-run", "--no-default-browser-check"])
                         return
                     except Exception:
                         log("Не удалось открыть окно карты", exc=True)
         webbrowser.open(url)
 
     def _map_url(self, point=None):
-        url = "https://www.google.com/maps/d/viewer?mid=1_rqvEYSFbiTXfKsZwkhJtmRw8V2RcsY"
+        url = "https://www.google.com/maps/d/embed?mid=1_rqvEYSFbiTXfKsZwkhJtmRw8V2RcsY"   # та же, что в расширении
         if point and point.get("coords"):
             lat, lon = point["coords"][0]
             url += f"&ll={lat},{lon}&z=16"
