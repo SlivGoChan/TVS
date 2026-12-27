@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.27.1830"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.27.1859"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -4589,12 +4589,14 @@ class App:
         btns.grid(row=3, column=0, sticky="ew")
         for c in range(5):
             btns.columnconfigure(c, weight=1, uniform="cp")
+        self._field_btns = []
         for c, (txt, key) in enumerate([("Адрес", "адрес"), ("Ставка", "ставка"),
                                         ("График", "график"), ("Коммент.", "комментарий"),
                                         ("Доп. инфо", "доп_инфо")]):
             b_ = ttk.Button(btns, text=txt, style="Small.TButton",
                             command=lambda k=key: self.copy(k))
             b_.grid(row=0, column=c, sticky="ew", padx=2)
+            self._field_btns.append(b_)
             if key == "адрес":
                 b_.bind("<Button-3>", self._addr_menu_popup)
         act = ttk.Frame(btns)
@@ -4883,6 +4885,25 @@ class App:
                                            command=lambda: self._cooper_show("points"))
         self._coop_btn_rates.pack(side="left", padx=(0, 4))
         self._coop_btn_points.pack(side="left")
+        rf = self._coop_rates_fr = ttk.Frame(self.pane2)
+        rf.columnconfigure(0, weight=1)
+        rf.rowconfigure(1, weight=1)
+        self._coop_note = ttk.Label(rf, text="", justify="left", wraplength=540)
+        self._coop_note.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        cols = (("city", "Город", 130), ("type", "Доставка", 110), ("role", "Кто", 140),
+                ("hour", "₽/час", 55), ("shift", "Смена", 65), ("month", "Месяц", 70))
+        rt = self._coop_rates = ttk.Treeview(rf, columns=[c[0] for c in cols], show="headings",
+                                             selectmode="browse", height=4)
+        for key, title, width in cols:
+            rt.heading(key, text=title)
+            rt.column(key, width=width, minwidth=45, stretch=True)
+        rt.grid(row=1, column=0, sticky="nsew")
+        rsb = ttk.Scrollbar(rf, orient="vertical", command=rt.yview)
+        rsb.grid(row=1, column=1, sticky="ns")
+        rt.configure(yscrollcommand=rsb.set)
+        rt.bind("<<TreeviewSelect>>", self._cooper_rate_select)
+        rt.bind("<Double-1>", lambda e: self.open_rate())
+
         fr = self._coop_fr = ttk.Frame(self.pane2)
         fr.columnconfigure(0, weight=1)
         fr.rowconfigure(1, weight=1)
@@ -4902,14 +4923,44 @@ class App:
 
     def _cooper_show(self, name):
         self._coop_tab = name
-        table = self.tree_rate.master
+        self.tree_rate.master.grid_remove()
         if name == "points":
-            table.grid_remove()
+            self._coop_rates_fr.grid_remove()
             self._coop_fr.grid(row=1, column=0, sticky="nsew")
             self._cooper_points_refresh()
         else:
             self._coop_fr.grid_remove()
-            table.grid()
+            self._coop_rates_fr.grid(row=1, column=0, sticky="nsew")
+
+    def _cooper_rates_refresh(self):
+        if not hasattr(self, "_coop_bar"):
+            return
+        number = re.compile(r"\d[\d\s\u00a0]*")
+        self._coop_rates.delete(*self._coop_rates.get_children())
+        self.current_rate = None
+        notes = []
+        for i, rec in enumerate(self.rates[:MAX_RESULTS]):
+            cells = [str(c).strip() for c in rec.get("cells", [])]
+            nums = [c for c in cells if number.fullmatch(c)]
+            if not nums:                      # пояснения из таблицы («Возраст с 16 лет») — в подпись
+                notes += [c for c in cells if "возраст" in c.lower() and len(c) < 60]
+                continue
+            self._coop_rates.insert("", "end", iid=str(i), values=[
+                rec.get("coop_city") or "", rec.get("coop_type") or "", rec.get("coop_role") or "",
+                *(nums + ["", "", ""])[:3]])
+        lines = ["Доход примерный, не гарантия." + (f" {notes[0]}." if notes else "")]
+        pay = self._payout_value()
+        if pay:
+            lines.append(f"Выплаты: {pay}")
+        if len(self.rates) > MAX_RESULTS:
+            lines.append("Показано не всё — введите город в поиск.")
+        self._coop_note.configure(text="\n".join(lines))
+
+    def _cooper_rate_select(self, _event=None):
+        sel = self._coop_rates.selection()
+        if sel:
+            self.current_rate = self.rates[int(sel[0])]
+            self.tree_rate.selection_set(sel[0])      # «Открыть строку» работает как раньше
 
     def _cooper_layout(self):
         """В Купере поля «Должность», «Город» и прочие фильтры не нужны: всё ищется одной строкой."""
@@ -4921,13 +4972,24 @@ class App:
             if str(self.filt_fr.winfo_manager()):
                 self.filt_fr.grid_remove()
             self._coop_bar.grid(row=0, column=0, sticky="e", pady=(8, 3))
+            # карточка вакансии и кнопки «Адрес», «Ставка»… здесь пустые — отдаём место тарифам
+            self.pane3.grid_remove()
+            self.bottom.rowconfigure(0, weight=1)
+            self.bottom.rowconfigure(1, weight=0)
+            for b in self._field_btns:
+                b.grid_remove()
+            self._cooper_rates_refresh()
             self._cooper_show(self._coop_tab)
             self._cooper_points_refresh()
         else:
             self._coop_bar.grid_remove()
             self._coop_fr.grid_remove()
+            self._coop_rates_fr.grid_remove()
             self.tree_rate.master.grid()
             self.filt_fr.grid()
+            self.pane3.grid()
+            for b in self._field_btns:
+                b.grid()
 
     def _cooper_load_points(self):
         if self._coop_loading:
@@ -5933,7 +5995,7 @@ class App:
                 self.bottom.rowconfigure(1, weight=5)
                 self._rate_vsb.grid(row=0, column=1, sticky="ns")
                 self.tree_rate.configure(displaycolumns=("sheet", "info"))
-                self.lbl_rates_title.configure(text="Тарифы Купер — найдено по поиску")
+                self.lbl_rates_title.configure(text="Купер")
             elif not cooper and not has1:
                 self.pw.insert(0, self.pane1, weight=5)
                 self.root.after(150, self._restore_sash)
@@ -7415,6 +7477,7 @@ class App:
         if city_f:
             fparts.append("город")
         ffilt = (" + фильтр: " + "+".join(fparts)) if fparts else ""
+        self._cooper_rates_refresh()
         self.set_status(f"Купер: {len(self.rates)} тарифов{ffilt}. Введите город или должность в поиск")
 
     # ---------- фильтры должность/город ----------
