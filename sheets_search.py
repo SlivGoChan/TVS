@@ -94,7 +94,7 @@ OFFLINE_SERVICES = [
 
 _LV = r"(1[0-5]|[1-9])"                       # уровни в тарифах бывают до 15
 _LV_END = r"(?![\d/]|[:.,]\d)"
-_LVL_ADJ = r"(?:(?:нов\w*|базов\w*|повышенн\w*|следующ\w*|обычн\w*|ваш\w*|тарифн\w*)\s+){0,2}"
+_LVL_ADJ = r"(?:(?:нов\w*|стар\w*|базов\w*|повышенн\w*|следующ\w*|обычн\w*|ваш\w*|тарифн\w*)\s+){0,2}"
 _UR = r"ур(?:\.|ов\w*|(?![а-яё]))"
 _RI = re.I
 _LVL_PATTERNS = (
@@ -139,7 +139,8 @@ _SENT_END = re.compile(r"(?<=[а-яa-z\d])\.\s*(?=[А-ЯA-Z])|[;\n]")
 def _cl_prep(text):
     """Текст комментария: без невидимых символов, обычные пробелы, ё→е, регистр сохраняем."""
     t = (text or "").translate(_NORM_TBL).replace("ё", "е").replace("Ё", "Е")
-    return t
+    # «+1 ур к ЧТС» — это прибавка, а не уровень
+    return re.sub(r"\+\s*\d\s*ур(?:\.|ов\w*)?", " ", t)
 
 
 def _level_tags(seg):
@@ -218,6 +219,30 @@ def _level_hint(t, st, en, lo_bound, hi_bound, is_new=False):
     return ", ".join(dict.fromkeys(parts))
 
 
+_LVL_LISTS = (
+    re.compile(r"(?<![\d.,/:])(?P<nums>(?:1[0-5]|[1-9])\s*\(\s*по\s*[- ]?нов[а-я]*\s*(?:1[0-5]|[1-9]))\s*\)\s*ур", _RI),
+    re.compile(r"уровн[а-я]*\s+до\s+(?P<nums>(?:1[0-5]|[1-9]))\s*-?\s*(?:го|й)(?![а-я])", _RI),
+    re.compile(r"ур(?:ов[а-я]*|\.)?[^.;\n]{0,25}(?:без\s+опыта|с\s+опытом)\s*[-–—:=]?\s*(?P<nums>(?:1[0-5]|[1-9]))(?![\d/]|[.:,]\d)(?!\s*(?:мес|лет|год|ч|смен|дн|-?х?\s*час))", _RI),
+    re.compile(r"(?P<nums>(?<![\d.,/:])(?:1[0-5]|[1-9])(?:\s*(?:-|–|—|/|,|и(?![а-я])|или)\s*(?:1[0-5]|[1-9]))+)(?![\d])\s*(?:-?\s*(?:й|ый|ой|го|му))?\s*ур(?:\.|ов[а-я]*|(?![а-я]))", _RI),
+    re.compile(r"ур(?:\.|ов[а-я]*)?\s*[:=]?\s*(?P<nums>(?<![\d.,/:])(?:1[0-5]|[1-9])(?![\d/]|[.:]\d)(?:\s*(?:-|–|—|/|,|и(?![а-я])|или)\s*(?:1[0-5]|[1-9])(?![\d/]|[.:]\d)(?!\s*(?:ч|см|р|дн|лет|тыс)))+)", _RI),
+    re.compile(r"ур(?:ов[а-я]*|\.)?[^.;\n\d]{0,25}(?<![а-я])с\s+(?P<nums>(?:1[0-5]|[1-9])\s+на\s+(?:1[0-5]|[1-9]))(?![\d])(?!\s*(?:смен|ч|дн))", _RI),
+    re.compile(r"ур(?:ов[а-я]*|\.)?[^.;\n\d]{0,15}был[а-я]*\s*(?P<nums>(?:1[0-5]|[1-9])(?![\d])[^.;\n\d]{0,10}стал[а-я]*\s*(?:1[0-5]|[1-9]))(?![\d])", _RI))
+
+
+def comment_level_extras(text, lvl):
+    """Уровни без номера: «+1 ур к ЧТС», «максимальный уровень», «повышение уровня»."""
+    t = (text or "").lower().replace("ё", "е")
+    out = []
+    m = re.search(r"\+\s*([1-3])\s*ур", t)
+    if m and lvl:
+        out.append((lvl + int(m.group(1)), f"прибавка +{m.group(1)} к ЧТС"))
+    if re.search(r"максимальн\w*\s+уров|уров\w*\s+максимальн", t):
+        out.append((max(5, lvl or 0), "максимальный"))
+    if lvl and re.search(r"повыш(?:ение|ения|ить|им)\s+уровн(?!\w*\s+до\s+\d)", t):
+        out.append((lvl + 1, "возможное повышение"))
+    return out
+
+
 def comment_level_items(text):
     """Уровни оплаты из комментария работодателя с условиями:
     «без опыта 3 ур, с опытом 4 ур», «7 новый уровень МУЖЧИНА в секцию Овощи» -> [(3, 'без опыта'), ...]"""
@@ -230,6 +255,10 @@ def comment_level_items(text):
         a_, b_ = int(m.group(1)), int(m.group(2))
         found.append([m.start(), m.end(), a_, f"{a_}({b_})"])
         found.append([m.start(), m.end(), b_, f"{a_}({b_})"])
+    for rx in _LVL_LISTS:
+        for m in rx.finditer(t):
+            for d in re.findall(r"\d+", m.group("nums")):
+                found.append([m.start(), m.end(), int(d), ""])
     found = [f for f in found if 1 <= f[2] <= 15]
     found.sort(key=lambda f: (f[0], f[1]))
     # одинаковый уровень, найденный разными шаблонами на одном месте, считаем один раз
@@ -297,7 +326,10 @@ def comment_rate_items(text):
     """Ставки, названные в комментарии прямо в рублях: [282, 272]."""
     t = _cl_prep(text)
     res = []
-    for m in _RATE_IN_TEXT.finditer(t):
+    # «250р в час», «250 р/ч» без слова «ставка» перед числом (как в расширении)
+    per_hour = re.compile(r"(?<!\d)([1-9]\d\d)\s*(?:р|руб[а-я]*)\.?\s*(?:/|в)\s*(?:ч|час)", _RI)
+    for m in [*per_hour.finditer(t), *_RATE_IN_TEXT.finditer(t),
+              *re.finditer(r"чтс\s*[:=\-–—]\s*(\d{3})(?![\d/]|[.:]\d)", t, _RI)]:
         v = int(m.group(1))
         if 100 <= v <= 999 and v not in res:
             res.append(v)
@@ -364,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.27.0014"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.27.1133"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -8780,7 +8812,11 @@ class App:
         # В комментарии работодатель мог написать другой уровень оплаты (новый, с опытом/без,
         # для мужчин/женщин, с какой-то даты), чем ЧТС в таблице. Считаем ставку и по этим уровням.
         text = self._key.get("комментарий", "")
+        online = self._mode() == "Онлайн"
+        if online and not text:      # в онлайн-листе уровни пишут в описании графика
+            text = self._key.get("график", "")
         items = comment_level_items(text)
+        items += [x for x in comment_level_extras(text, lvl) if x[0] not in [i[0] for i in items]]
         direct = comment_rate_items(text)
         lines = []
         if items and not (len(items) == 1 and items[0][0] == lvl):
@@ -8790,7 +8826,7 @@ class App:
                 if rec is not None and L != lvl:
                     val, src = self._rate_for_level(rec, L)
                     val = clean_rate(val)
-                if not val and rows and L <= 5:
+                if not val and rows and L <= 5 and not online:
                     try:
                         val = clean_rate(self._offline_row_rate(rows[0], L))
                     except Exception:
