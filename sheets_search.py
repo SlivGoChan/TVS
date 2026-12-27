@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.27.1811"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.27.1830"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3838,6 +3838,35 @@ def work_requirements(text):
     return out
 
 
+# Точки карты Купер во вкладке «Купер»: названия значков и цветов
+_PIN_SHAPES = {"1603": "домики", "1526": "книги", "1899": "метки", "1751": "инопланетяне",
+               "1538": "машины", "1502": "звёзды"}
+_PIN_COLORS = {"0288d1": "синие", "3949ab": "тёмно-синие", "0097a7": "бирюзовые", "0f9d58": "зелёные",
+               "a52714": "красные", "f57c00": "оранжевые", "e65100": "тёмно-оранжевые",
+               "c2185b": "розовые", "9c27b0": "фиолетовые"}
+
+
+def cooper_points_find(points, words):
+    """Точки по городу из поиска: город в названии целым словом («Казань», но не «Казанская»).
+    Если целиком не нашлось — по любой части названия и описания."""
+    if not words:
+        return list(points)
+    rxs = [re.compile(r"(?<![а-я-])" + re.escape(w) + r"(?![а-я-])") for w in words]
+    head = lambda p: norm((p["name"] or "").strip().split("\n")[0])
+    found = [p for p in points if all(r.search(head(p)) for r in rxs)]
+    return found or [p for p in points if all(w in norm(p["name"] + " " + p["desc"]) for w in words)]
+
+
+def cooper_points_summary(found):
+    counts = {}
+    for p in found:
+        color = (p.get("color") or "").lstrip("#").lower()
+        icon = p.get("icon") or "1899"
+        label = f"{_PIN_COLORS.get(color, '')} {_PIN_SHAPES.get(icon, 'значок ' + icon)}".strip()
+        counts[label] = counts.get(label, 0) + 1
+    return "\n".join(f"• {k}: {n}" for k, n in sorted(counts.items(), key=lambda x: -x[1]))
+
+
 def vacancy_warnings(k):
     """Важные ограничения вакансии из возраста, комментария и доп. информации."""
     t = norm(f"{k.get('комментарий', '')} | {k.get('доп_инфо', '')}")
@@ -4844,12 +4873,139 @@ class App:
         if getattr(self, "_tip", None) is not None:
             self._tip.place_forget()
 
+    # ---------- Купер: переключатель «Тарифы | Точки» ----------
+    def _build_cooper_view(self):
+        bar = self._coop_bar = ttk.Frame(self.pane2)
+        self._coop_tab = "rates"
+        self._coop_btn_rates = ttk.Button(bar, text="Тарифы", style="Small.TButton",
+                                          command=lambda: self._cooper_show("rates"))
+        self._coop_btn_points = ttk.Button(bar, text="Точки", style="Small.TButton",
+                                           command=lambda: self._cooper_show("points"))
+        self._coop_btn_rates.pack(side="left", padx=(0, 4))
+        self._coop_btn_points.pack(side="left")
+        fr = self._coop_fr = ttk.Frame(self.pane2)
+        fr.columnconfigure(0, weight=1)
+        fr.rowconfigure(1, weight=1)
+        self._coop_info = ttk.Label(fr, text="Загружаю точки…", justify="left")
+        self._coop_info.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        tree = self._coop_tree = ttk.Treeview(fr, show="tree", selectmode="browse", height=4)
+        tree.grid(row=1, column=0, sticky="nsew")
+        tree.column("#0", width=900, stretch=True)
+        vsb = ttk.Scrollbar(fr, orient="vertical", command=tree.yview)
+        vsb.grid(row=1, column=1, sticky="ns")
+        tree.configure(yscrollcommand=vsb.set)
+        ttk.Button(fr, text="Копировать выбранную точку", style="Small.TButton",
+                   command=self._cooper_copy_point).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self._coop_points = None          # None — ещё не читали
+        self._coop_loading = False
+        self._coop_texts = {}
+
+    def _cooper_show(self, name):
+        self._coop_tab = name
+        table = self.tree_rate.master
+        if name == "points":
+            table.grid_remove()
+            self._coop_fr.grid(row=1, column=0, sticky="nsew")
+            self._cooper_points_refresh()
+        else:
+            self._coop_fr.grid_remove()
+            table.grid()
+
+    def _cooper_layout(self):
+        """В Купере поля «Должность», «Город» и прочие фильтры не нужны: всё ищется одной строкой."""
+        if not hasattr(self, "_coop_bar"):
+            self._build_cooper_view()
+        if not self.pw.winfo_manager():      # открыт другой раздел (например «Записи») — не трогаем
+            return
+        if self._mode() == "Купер":
+            if str(self.filt_fr.winfo_manager()):
+                self.filt_fr.grid_remove()
+            self._coop_bar.grid(row=0, column=0, sticky="e", pady=(8, 3))
+            self._cooper_show(self._coop_tab)
+            self._cooper_points_refresh()
+        else:
+            self._coop_bar.grid_remove()
+            self._coop_fr.grid_remove()
+            self.tree_rate.master.grid()
+            self.filt_fr.grid()
+
+    def _cooper_load_points(self):
+        if self._coop_loading:
+            return
+        self._coop_loading = True
+        result = []
+
+        def work():
+            try:
+                import kuper_map as km
+                for name in ("kuper_map.kml", "kuper.kml"):
+                    path = os.path.join(BASE, name)
+                    if os.path.exists(path):
+                        with open(path, "rb") as f:
+                            data = km.unwrap_kml(f.read())
+                        break
+                else:
+                    data = km.download_best(km.MAP_ID, log)
+                result.append([o for o in km.parse_kml(data)["objects"] if o["kind"] == "point"])
+            except Exception:
+                log("Точки Купера не загрузились", exc=True)
+                result.append(None)
+
+        def wait():
+            if not result:
+                self.root.after(200, wait)
+                return
+            self._coop_loading = False
+            self._coop_points = result[0] if result[0] is not None else []
+            self._cooper_points_refresh()
+
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(200, wait)
+
+    def _cooper_points_refresh(self):
+        if not hasattr(self, "_coop_bar") or self._mode() != "Купер":
+            return
+        if not self._coop_points:
+            if self._coop_points is None:
+                self._cooper_load_points()
+            else:
+                self._coop_info.configure(text="Точки не загрузились. Положите файл карты kuper.kml "
+                                               "рядом с программой и перезапустите её.")
+            return
+        words = self._query_words()
+        found = cooper_points_find(self._coop_points, words)
+        self._coop_btn_points.configure(text=f"Точки ({len(found)})")
+        self._coop_info.configure(text=f"Всего точек: {len(found)}\n{cooper_points_summary(found)}")
+        tree = self._coop_tree
+        tree.delete(*tree.get_children())
+        self._coop_texts = {}
+        for p in found:
+            lines = [x.strip() for x in f"{p['name']}\n{p['desc']}".split("\n") if x.strip()]
+            if not lines:
+                continue
+            node = tree.insert("", "end", text=lines[0])
+            self._coop_texts[node] = "\n".join(lines)
+            for line in lines[1:]:                 # маршрут и контакты — по нажатию на стрелку
+                child = tree.insert(node, "end", text=line)
+                self._coop_texts[child] = self._coop_texts[node]
+
+    def _cooper_copy_point(self):
+        sel = self._coop_tree.selection()
+        if sel:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self._coop_texts.get(sel[0], ""))
+            self.set_status("Точка скопирована")
+
     def _apply_rates_visibility(self):
         """Блок ставок можно скрыть; в Купере он остаётся — там это и есть содержимое вкладки."""
         if self.rates_on.get() or self._mode() == "Купер":
             self.pane2.grid()
         else:
             self.pane2.grid_remove()
+        try:
+            self._cooper_layout()
+        except Exception:
+            log("Не удалось перестроить вкладку Купер", exc=True)
 
     def on_rates_toggle(self):
         self._save_config()
@@ -5409,6 +5565,7 @@ class App:
             self.search_fr.grid()
             self.filt_fr.grid()
             self.pw.grid()
+            self._apply_rates_visibility()
 
     def _build_leads_view(self):
         t = self.t
@@ -7223,10 +7380,10 @@ class App:
     def show_all_rates_for_mode(self):
         mode = self._mode()
         rate_sheets = set(MODES[mode]["rates"])
-        job_f = norm(self.f_job.get()).strip()
-        city_f = norm(self.f_city.get()).strip()
+        job_f = city_f = ""          # в Купере всё ищется одной строкой поиска
         words = self._query_words()
         self.rates = []
+        self._cooper_points_refresh()
         for r in self._sheet_rows(rate_sheets):
             if (r["book"], r["gid"]) not in rate_sheets:
                 continue
