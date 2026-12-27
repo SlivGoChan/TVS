@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.27.1133"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.27.1157"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3818,6 +3818,26 @@ def limit_picker_age(rec, key):
     key["возраст"] = f"{age}, до 45 лет" if nums else "до 45 лет"
 
 
+def work_requirements(text):
+    """Медкнижка и самозанятость из комментария."""
+    t = re.sub(r"\s+", " ", (text or "").lower().replace("ё", "е"))
+    out = []
+    if re.search(r"(?:лмк|мед[а-я]*[ .]{0,2}книж[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я]))", t):
+        if re.search(r"с (?:1|первого)(?:-?го)? (?:дня|смены)|(?:лмк|мед[а-я]*[ .]{0,2}книж[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я])) сразу", t):
+            out.append("ЛМК с первого дня")
+        elif re.search(r"(?:без|бе3) (?:лмк|мк(?![а-я])|мед[а-я]*[ .]{0,2}книж)(?![^.;]{0,30}не (?:направ|приглаш|присыл|рассматр|бер))|(?:лмк|мед[а-я]*[ .]{0,2}книж[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я]))[ (]{0,3}(?:при наличии|желательн|не обязат|через \d)|(?:лмк|мед[а-я]*[ .]{0,2}книж[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я])) [а-я ]{0,10}через \d", t):
+            out.append("ЛМК: можно начать без неё, см. комментарий")
+        else:
+            out.append("нужна ЛМК")
+    elif re.search(r"медкомисс|медосмотр|мед осмотр", t):
+        out.append("нужен медосмотр")
+    if re.search(r"только (?:через |со статусом |с )?(?:смз|самозан)|только самозанят|(?:самозанятость|самозанятости|смз) обязательн|обязательн[а-я]* (?:оформление )?(?:смз|самозанят)|по гпх не присылать", t):
+        out.append("только самозанятые (СМЗ)")
+    elif re.search(r"(?<![а-я])смз(?![а-я])|самозан|самозн", t):
+        out.append("СМЗ, см. комментарий")
+    return out
+
+
 def vacancy_warnings(k):
     """Важные ограничения вакансии из возраста, комментария и доп. информации."""
     t = norm(f"{k.get('комментарий', '')} | {k.get('доп_инфо', '')}")
@@ -3844,7 +3864,7 @@ def vacancy_warnings(k):
         out.append("мужчины (см. комментарий)")
     elif woman:
         out.append("женщины (см. комментарий)")
-    return out
+    return out + work_requirements(" | ".join(str(k.get(x) or "") for x in ("комментарий", "график")))
 
 
 def extract_vacancy(rec):
@@ -4041,6 +4061,7 @@ class App:
         self.use_special = tk.BooleanVar(value=False)
         self.svc_filter_on = tk.BooleanVar(value=False)   # показывать фильтр «Услуга» в поиске
         self.warn_on = tk.BooleanVar(value=False)          # строка «Важно» в подробной информации
+        self.rates_on = tk.BooleanVar(value=True)          # блок «Ставки по городу»
         self.metro_filter_on = tk.BooleanVar(value=False)  # фильтр «Метро» в поиске
         self.f_metro = tk.StringVar()
         # фильтры проектов (оффлайн): какие услуги разрешены
@@ -4607,6 +4628,7 @@ class App:
                 self.theme_name = cfg.get("theme", self.theme_name)
                 self.svc_filter_on.set(bool(cfg.get("svc_filter", False)))
                 self.warn_on.set(bool(cfg.get("warn_on", False)))
+                self.rates_on.set(bool(cfg.get("rates_on", True)))
                 self.metro_filter_on.set(bool(cfg.get("metro_filter", False)))
                 if cfg.get("net_mode") in ("auto", "manual", "off"):
                     self.net_mode.set(cfg["net_mode"])
@@ -4691,6 +4713,7 @@ class App:
                     "theme": self.theme_var.get(),
                     "svc_filter": self.svc_filter_on.get(),
                     "warn_on": self.warn_on.get(),
+                    "rates_on": self.rates_on.get(),
                     "metro_filter": self.metro_filter_on.get(),
                     "net_mode": self.net_mode.get(),
                     "net_url": self.net_url.get(),
@@ -4820,6 +4843,17 @@ class App:
     def _warn_tip_hide(self, event=None):
         if getattr(self, "_tip", None) is not None:
             self._tip.place_forget()
+
+    def _apply_rates_visibility(self):
+        """Блок ставок можно скрыть; в Купере он остаётся — там это и есть содержимое вкладки."""
+        if self.rates_on.get() or self._mode() == "Купер":
+            self.pane2.grid()
+        else:
+            self.pane2.grid_remove()
+
+    def on_rates_toggle(self):
+        self._save_config()
+        self._apply_rates_visibility()
 
     def on_warn_toggle(self):
         self._save_config()
@@ -5754,6 +5788,7 @@ class App:
                 self.lbl_rates_title.configure(text="Ставки по городу выбранной вакансии")
         except Exception:
             log("Не удалось перестроить окно под режим", exc=True)
+        self._apply_rates_visibility()
         # районы относятся к городу текущего поиска — при смене вкладки начинаем заново
         try:
             self._dist_city = ""
@@ -6024,6 +6059,8 @@ class App:
                         command=self.on_warn_toggle).grid(row=5, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Показывать фильтр «Метро» в поиске", variable=self.metro_filter_on,
                         command=self.on_metro_filter_toggle).grid(row=6, column=0, sticky="w", pady=3)
+        ttk.Checkbutton(showf, text="Показывать блок «Ставки по городу»", variable=self.rates_on,
+                        command=self.on_rates_toggle).grid(row=7, column=0, sticky="w", pady=3)
 
         # --- Данные ---
         updf = ttk.LabelFrame(tab_data, text=" Обновление базы ", padding=12)
@@ -8814,7 +8851,8 @@ class App:
         text = self._key.get("комментарий", "")
         online = self._mode() == "Онлайн"
         if online and not text:      # в онлайн-листе уровни пишут в описании графика
-            text = self._key.get("график", "")
+            # без служебной части «Конкретный (см. следующий столбец) |»
+            text = re.sub(r"[^|]*см\. следующий столбец\)\s*\|?", "", self._key.get("график", "")).strip()
         items = comment_level_items(text)
         items += [x for x in comment_level_extras(text, lvl) if x[0] not in [i[0] for i in items]]
         direct = comment_rate_items(text)
@@ -10423,18 +10461,19 @@ class App:
                 w.destroy()
             for iid, values in rows:
                 sheet, svc, info = (list(map(str, values)) + ["", "", ""])[:3]
-                card = ttk.Frame(box.inner, style="Card.TFrame", padding=(10, 8))
-                card.pack(fill="x", pady=(0, 4))
+                card = ttk.Frame(box.inner, style="Card.TFrame", padding=(8, 3))
+                card.pack(fill="x", pady=(0, 2))
                 wrap = max(width - 60, 200)
                 if str(iid).isdigit():
                     head = ttk.Frame(card)
                     head.pack(fill="x")
-                    ttk.Button(head, text="Таблица ↗", style="Small.TButton",
-                               command=lambda i=iid: self._goto_rate(i)).pack(side="right")
+                    link = ttk.Label(head, text="Таблица ↗", cursor="hand2")
+                    link.bind("<Button-1>", lambda e, i=iid: self._goto_rate(i))
+                    link.pack(side="right")
                     ttk.Label(head, text=f"{sheet} · {svc}", font="AppBold", justify="left",
                               wraplength=max(wrap - 110, 160)).pack(side="left")
                 ttk.Label(card, text=self._short_rate(info), wraplength=wrap,
-                          justify="left").pack(anchor="w", pady=(4, 0))
+                          justify="left").pack(anchor="w")
             box.canvas.yview_moveto(0)
             box.grid(row=0, column=0, sticky="nsew")
             box.update_idletasks()
@@ -10447,7 +10486,7 @@ class App:
                     hidden.append(w)
         self._rate_hidden = hidden
         need = box.inner.winfo_reqheight()
-        height = max(40, min(need, 150))        # больше 150 точек — прокрутка
+        height = max(30, min(need, 100))        # больше 100 точек — прокрутка
         if int(box.canvas.cget("height")) != height:
             box.canvas.configure(height=height)
         if need <= height:
