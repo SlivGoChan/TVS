@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.27.1201"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.27.1811"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3822,14 +3822,14 @@ def work_requirements(text):
     """Медкнижка и самозанятость из комментария."""
     t = re.sub(r"\s+", " ", (text or "").lower().replace("ё", "е"))
     out = []
-    if re.search(r"(?:лмк|мед[а-я]*[ .]{0,2}книж[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я]))", t):
-        if re.search(r"с (?:1|первого)(?:-?го)? (?:дня|смены)|(?:лмк|мед[а-я]*[ .]{0,2}книж[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я])) сразу", t):
+    if re.search(r"(?:лмк|мед[а-я]*[ .]{0,3}(?:кн(?:иж|ик|иг|ж)|кнш|кних|кн(?![а-я]))[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я]))", t):
+        if re.search(r"с (?:1|первого)(?:-?го)? (?:дня|смены)|(?:лмк|мед[а-я]*[ .]{0,3}(?:кн(?:иж|ик|иг|ж)|кнш|кних|кн(?![а-я]))[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я])) сразу", t):
             out.append("ЛМК с первого дня")
-        elif re.search(r"(?:без|бе3) (?:лмк|мк(?![а-я])|мед[а-я]*[ .]{0,2}книж)(?![^.;]{0,30}не (?:направ|приглаш|присыл|рассматр|бер))|(?:лмк|мед[а-я]*[ .]{0,2}книж[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я]))[ (]{0,3}(?:при наличии|желательн|не обязат|через \d)|(?:лмк|мед[а-я]*[ .]{0,2}книж[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я])) [а-я ]{0,10}через \d", t):
+        elif re.search(r"(?:без|бе3) (?:лмк|мк(?![а-я])|мед[а-я]*[ .]{0,3}(?:кн(?:иж|ик|иг|ж)|кнш|кних|кн(?![а-я])))(?![^.;]{0,30}не (?:направ|приглаш|присыл|рассматр|бер))|(?:лмк|мед[а-я]*[ .]{0,3}(?:кн(?:иж|ик|иг|ж)|кнш|кних|кн(?![а-я]))[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я]))[ (]{0,3}(?:при наличии|желательн|не обязат|через \d)|(?:лмк|мед[а-я]*[ .]{0,3}(?:кн(?:иж|ик|иг|ж)|кнш|кних|кн(?![а-я]))[а-я]*|сан[а-я]*[ .]{0,2}книж[а-я]*|(?<![а-я])м/к(?![а-я])|(?<![а-я-])мк(?![а-я])) [а-я ]{0,10}через \d", t):
             out.append("ЛМК: можно начать без неё, см. комментарий")
         else:
             out.append("нужна ЛМК")
-    elif re.search(r"медкомисс|медосмотр|мед осмотр", t):
+    elif re.search(r"мед[а-я]*[. ]{0,2}(?:осмотр|комисс)", t):
         out.append("нужен медосмотр")
     if re.search(r"только (?:через |со статусом |с )?(?:смз|самозан)|только самозанят|(?:самозанятость|самозанятости|смз) обязательн|обязательн[а-я]* (?:оформление )?(?:смз|самозанят)|по гпх не присылать", t):
         out.append("только самозанятые (СМЗ)")
@@ -7607,9 +7607,11 @@ class App:
             cs = set()
             for rec in self.records:
                 if (rec["book"], rec["gid"]) in vac_sheets:
-                    c = _ev_entry(rec)[2]["city"].strip()
-                    if len(c) >= 3 and c != "город" and not re.search(r"\d", c):
-                        cs.add(c)
+                    ent = _ev_entry(rec)
+                    # и город из адреса («г.Магнитогорск», а в колонке «Челябинск»)
+                    for c in (ent[2]["city"].strip(), norm(ent[1].get("др_город", ""))):
+                        if len(c) >= 3 and c != "город" and not re.search(r"\d", c):
+                            cs.add(c)
             self._city_cache = sorted(cs, key=len, reverse=True)
             self._city_sig = sig
         for c in self._city_cache:
@@ -8486,7 +8488,7 @@ class App:
                         continue
                     tk_exact = tkn == tk_digits
                 city = nn["city"]
-                if restrict and city != restrict:
+                if restrict and restrict not in (city, norm(k.get("др_город", ""))):
                     continue
                 gray = bool(only and not rec_active(rec))
                 if gray and not show_gray:
