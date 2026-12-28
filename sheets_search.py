@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.28.1510"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.28.2323"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -502,7 +502,8 @@ APP_DIR = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
 CONFIG_FILE = os.path.join(APP_DIR, "sheets_search_cfg.json")
 # -------------------------------------------
 
-SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
+SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly",
+          "openid", "https://www.googleapis.com/auth/userinfo.email"]   # почта — для «Настроек»
 BASE = APP_DIR
 CREDS_FILE = os.path.join(BASE, "credentials.json")
 TOKEN_FILE = os.path.join(BASE, "token.json")
@@ -1329,7 +1330,7 @@ def get_service():
                 log(f"Вход Google не принят ({why_}) — нужен новый вход в Google")
                 _drop_token()
             else:
-                creds = Credentials.from_authorized_user_info(info_, SCOPES)
+                creds = Credentials.from_authorized_user_info(info_, info_.get("scopes") or SCOPES[:1])
         except Exception:
             log("token.json не читается — нужен новый вход в Google", exc=True)
             _drop_token()
@@ -1380,6 +1381,19 @@ def get_service():
         _save_token(creds)
     _CREDS = creds
     return build("sheets", "v4", credentials=creds, cache_discovery=False)
+
+
+def account_email():
+    """Почта, под которой выполнен вход; "" — узнать не удалось (старый вход или нет сети)."""
+    if _CREDS is None:
+        return ""
+    try:
+        from google.auth.transport.requests import AuthorizedSession
+        r = AuthorizedSession(_CREDS).get("https://www.googleapis.com/oauth2/v3/userinfo", timeout=8)
+        return r.json().get("email", "") if r.ok else ""
+    except Exception:
+        log("Не удалось узнать почту входа", exc=True)
+        return ""
 
 
 def _worker_service():
@@ -1713,12 +1727,27 @@ def load_leads():
     return []
 
 
+def save_leads_txt(items):
+    """Читаемая копия записей: папка «Записи» рядом с программой."""
+    try:
+        folder = os.path.join(BASE, "Записи")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "записи.txt"), "w", encoding="utf-8-sig") as f:
+            for x in sorted(items, key=lambda x: x["ts"], reverse=True):
+                when = time.strftime("%d.%m.%Y %H:%M", time.localtime(x["ts"]))
+                parts = (when, x.get("project"), x.get("id"), x.get("note"), x.get("url"))
+                f.write(" · ".join(str(v) for v in parts if v) + "\n")
+    except Exception:
+        log("Не удалось сохранить записи в txt", exc=True)
+
+
 def save_leads(items):
     try:
         tmp = LEADS_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"v": 1, "items": items}, f, ensure_ascii=False, indent=0)
         os.replace(tmp, LEADS_FILE)
+        save_leads_txt(items)
         return True
     except Exception:
         log("Не удалось сохранить записи", exc=True)
@@ -5771,9 +5800,9 @@ class App:
         self.leads_proj_counts.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 4))
         self.leads_tree = ttk.Treeview(mid, columns=("time", "proj", "lead", "note", "url"), show="headings",
                                        selectmode="extended", height=10)
-        for cid, title, w_, st in (("time", "Дата и время", 100, False), ("proj", "Проект", 105, False),
+        for cid, title, w_, st in (("time", "Дата и время", 110, False), ("proj", "Проект", 90, False),
                                    ("lead", "Лид", 80, False),
-                                   ("note", "Заметка", 130, True), ("url", "Ссылка", 240, True)):
+                                   ("note", "Заметка", 100, True), ("url", "Ссылка", 170, True)):
             self.leads_tree.heading(cid, text=title)
             self.leads_tree.column(cid, width=w_, minwidth=60, stretch=st, anchor="w")
         vsb = ttk.Scrollbar(mid, orient="vertical", command=self.leads_tree.yview)
@@ -5798,14 +5827,18 @@ class App:
 
         btns = ttk.Frame(fr)
         btns.grid(row=4, column=0, sticky="ew", pady=(8, 0))
-        for txt_, cmd_ in (("Открыть", self._leads_open), ("Копировать", self._leads_copy_links),
-                           ("Заметка", self._leads_edit_note)):
-            ttk.Button(btns, text=txt_, command=cmd_).pack(side="left", padx=(0, 6))
-        self._leads_proj_btn = ttk.Button(btns, text="Проект ▾",
-                                          command=lambda: self._leads_project_menu(self._leads_proj_btn))
-        self._leads_proj_btn.pack(side="left", padx=(0, 6))
-        for txt_, cmd_ in (("Удалить", self._leads_delete), ("В Excel", self._leads_export)):
-            ttk.Button(btns, text=txt_, command=cmd_).pack(side="left", padx=(0, 6))
+        def place(n, text, cmd):
+            b = ttk.Button(btns, text=text, command=cmd)
+            b.grid(row=n // 3, column=n % 3, sticky="ew", padx=3, pady=3)
+            return b
+        for c in range(3):
+            btns.columnconfigure(c, weight=1, uniform="leads")
+        place(0, "Открыть", self._leads_open)
+        place(1, "Копировать", self._leads_copy_links)
+        place(2, "Заметка", self._leads_edit_note)
+        self._leads_proj_btn = place(3, "Проект ▾", lambda: self._leads_project_menu(self._leads_proj_btn))
+        place(4, "Удалить", self._leads_delete)
+        place(5, "В Excel", self._leads_export)
         self.leads_status = ttk.Label(fr, text="", style="Muted.TLabel", wraplength=560)
         self.leads_status.grid(row=5, column=0, sticky="w", pady=(6, 0))
 
@@ -6288,6 +6321,36 @@ class App:
         tab_look, tab_list, tab_data = _tab("Внешний вид"), _tab("Список вакансий"), _tab("Данные")
         tab_proj = _tab("Проекты (Оффлайн)")
         tab_inc, tab_pay, tab_upd = _tab("Доход"), _tab("Выплаты"), _tab("Обновление программы")
+
+        # --- Вход в Google (вкладка «Данные») ---
+        accf = ttk.LabelFrame(tab_data, text=" Вход в Google ", padding=12)
+        accf.grid(row=9, column=0, sticky="ew", pady=(10, 0))
+        acc = ttk.Label(accf, text="Узнаю почту…")
+        acc.pack(side="left")
+
+        def show_email(text):
+            if acc.winfo_exists():
+                acc.configure(text=text)
+
+        def ask_email():
+            def work():
+                mail = account_email()
+                text = (f"Вход выполнен: {mail}" if mail else
+                        "Почта неизвестна — нажмите «Войти заново»")
+                self.root.after(0, lambda: show_email(text))
+            threading.Thread(target=work, daemon=True).start()
+
+        def relogin():
+            if self._loading:
+                show_email("Идёт загрузка — повторите, когда она закончится")
+                return
+            _drop_token()
+            self.service = None
+            show_email("Подтвердите вход в браузере, затем откройте настройки снова")
+            self.reload()
+
+        ttk.Button(accf, text="Войти заново", command=relogin).pack(side="right")
+        ask_email()
 
         # --- Внешний вид ---
         look = ttk.LabelFrame(tab_look, text=" Оформление ", padding=12)
@@ -7616,7 +7679,7 @@ class App:
 
     def _city_cell(self, k):
         if k.get("др_город"):
-            return "⚠ " + k["др_город"]
+            return f"⚠ {k['др_город']} (в базе {k.get('город', '')})"
         city = (k.get("город") or "")[:20]
         short = district_short(self._district_of(k))
         return f"{city} · {short}" if short else city
@@ -9292,6 +9355,10 @@ class App:
                 self.key_titles[key].config(style="KeyOkeyTitle.TLabel" if is_ok else "KeyTitle.TLabel")
                 if is_ok and (val or "").strip():
                     val = f"{val}   ● ОКЕЙ"
+            if key == "нп":                  # город в адресе не тот, что в колонке «Город»
+                bad = not cooper and bool(self._key and self._key.get("др_город"))
+                lbl.config(foreground="#ff4d4d" if bad else "")
+                self.key_titles[key].config(foreground="#ff4d4d" if bad else "")
             val = tidy_text(val)
             lbl.config(text=val if val else "—")
             # пустые необязательные строки прячем — остальное поднимается выше и влезает в окно
@@ -9691,7 +9758,8 @@ class App:
         # «Ленинградская область» — не город: ищем настоящий населённый пункт по адресу (Кингисепп…)
         extra_v, shown_loc = self._extra_city_variants(city, self._key.get("адрес", ""))
         city_vars += [x for x in extra_v if x not in city_vars]
-        self._key["нп"] = shown_loc
+        self._key["нп"] = (f"⚠ в адресе {self._key['др_город']}, а в колонке «Город» — {self._key.get('город', '')}!"
+                           if self._key.get("др_город") else shown_loc)
         r_loc = _DISTRICTS.get(_geo_key(city, norm(self._key.get("адрес", ""))))
         self._key["_loc_used"] = norm(r_loc.get("loc", "")) if isinstance(r_loc, dict) else ""
         job = fix_typos(norm(self._key.get("должность", "")))
