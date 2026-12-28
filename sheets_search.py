@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.28.1448"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.28.1510"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -4310,8 +4310,7 @@ class App:
         self.tab_var.trace_add("write", mark_nav)
         mark_nav()
         self.btn_map = ttk.Button(brand, text="Карта Купер", style="Small.TButton",
-                                  command=self.open_web_map)
-        self.btn_map.bind("<Button-3>", lambda e: self.open_map())     # прежняя встроенная карта
+                                  command=self.open_map)
 
         # режимы + «Обновить»
         row1 = self.mode_row = ttk.Frame(top)
@@ -4929,7 +4928,7 @@ class App:
         self._coop_btn_rates.pack(side="left", padx=(0, 4))
         self._coop_btn_points.pack(side="left")
         ttk.Button(bar, text="Карта", style="Small.TButton",
-                   command=self.open_web_map).pack(side="left", padx=(4, 0))
+                   command=self.open_map).pack(side="left", padx=(4, 0))
         rf = self._coop_rates_fr = ttk.Frame(self.pane2)
         rf.columnconfigure(0, weight=1)
         rf.rowconfigure(1, weight=1)
@@ -5121,60 +5120,12 @@ class App:
                 self._coop_texts[child] = self._coop_texts[node]
 
     # ---------- карта Купер: та же готовая Google-карта, что в расширении ----------
-    def _open_app_window(self, url):
-        """Карта открывается обычной вкладкой в браузере по умолчанию: там действуют его VPN и настройки."""
-        try:
-            webbrowser.open(url)
-        except Exception:
-            log("Не удалось открыть карту в браузере", exc=True)
-
-    def _map_url(self, point=None):
-        url = "https://www.google.com/maps/d/embed?mid=1_rqvEYSFbiTXfKsZwkhJtmRw8V2RcsY"   # та же, что в расширении
-        if point and point.get("coords"):
-            lat, lon = point["coords"][0]
-            url += f"&ll={lat},{lon}&z=16"
-        return url
-
-    def open_web_map(self):
-        url = self._map_url()
-        words = self._query_words()
-        if words and self._coop_points:       # набран город — открываем карту сразу на нём
-            at = [p["coords"][0] for p in cooper_points_find(self._coop_points, words) if p.get("coords")]
-            if at:
-                url += f"&ll={at[0][0]},{at[0][1]}&z=11"
-        if words and "&ll=" not in url:      # у точек города только адреса — спрашиваем, где он находится
-            city = " ".join(words)
-
-            def work():
-                target = url
-                try:
-                    req = urllib.request.Request(
-                        "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ru&q="
-                        + urllib.parse.quote(city), headers={"User-Agent": "TochnoVSrok/1.0"})
-                    with urllib.request.urlopen(req, timeout=6) as r:
-                        hit = json.load(r)
-                    if hit:
-                        target += f"&ll={float(hit[0]['lat'])},{float(hit[0]['lon'])}&z=11"
-                except Exception:
-                    log("Город на карте не определён", exc=True)
-                self._open_app_window(target)
-
-            threading.Thread(target=work, daemon=True).start()
-            return
-        self._open_app_window(url)
-
     def _cooper_show_point(self):
         sel = self._coop_tree.selection()
         if not sel:
             self.set_status("Сначала выберите точку в списке")
             return
-        text = self._coop_texts.get(sel[0], "")
-        name = text.split("\n")[0]
-        point = next((p for p in self._coop_points if p["name"].strip().split("\n")[0].strip() == name), None)
-        if point and point.get("coords"):
-            self._open_app_window(self._map_url(point))
-        else:                                  # у точки в карте только адрес
-            self._open_app_window("https://www.google.com/maps/search/" + urllib.parse.quote(name))
+        self.open_map(self._coop_texts.get(sel[0], "").split("\n")[0])
 
     def _cooper_filter(self, kind):
         self._coop_kind = kind
@@ -6600,13 +6551,21 @@ class App:
 
     # ---------- карта Купер ----------
     def _update_map_button(self):
-        if self._mode() == "Купер":
-            if not self.btn_map.winfo_ismapped():
-                self.btn_map.pack(side="right", padx=(0, 8))
-        else:
-            self.btn_map.pack_forget()
+        # карта открывается кнопкой «Карта» рядом с «Тарифы» и «Точки» — верхняя кнопка не нужна
+        self.btn_map.pack_forget()
 
-    def open_map(self):
+    def open_map(self, query=None):
+        """Встроенное окно карты; набранный в поиске город (или выбранная точка) сразу ищется в нём."""
+        if query is None:
+            query = " ".join(self._query_words()) if self._mode() == "Купер" else ""
+
+        def apply():
+            w_ = getattr(self, "_map_win", None)
+            if query and w_ is not None:
+                try:
+                    w_.q.set(query)
+                except Exception:
+                    log("Карта: не удалось задать поиск", exc=True)
         try:
             import kuper_map
         except Exception as e:
@@ -6623,11 +6582,13 @@ class App:
             if w is not None and w.win.winfo_exists():
                 w.win.deiconify()
                 w.win.lift()
+                apply()
                 return
         except Exception:
             pass
         try:
             self._map_win = kuper_map.open_map_window(self.root, self.t, BASE, log)
+            apply()
         except Exception as e:
             log(f"Карта: ошибка открытия окна: {e}", exc=True)
             messagebox.showerror("Карта Купер", f"Не удалось открыть карту:\n{e}")
