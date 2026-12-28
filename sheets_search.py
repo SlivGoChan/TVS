@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.27.2334"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.28.1448"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3879,6 +3879,25 @@ def cooper_points_summary(found):
     return "\n".join(f"• {k}: {n}" for k, n in sorted(counts.items(), key=lambda x: -x[1]))
 
 
+# Как должность называется в объявлении (меняется в настройках)
+AD_NAMES_DEFAULT = "Табакошоп универсал = продавец-кассир\nЗоомаркет универсал = продавец-кассир"
+
+
+def ad_title(rules, k):
+    """Правило «слова из должности или услуги = название в объявлении», по строке на правило."""
+    words_of = lambda t: norm(re.sub(r"[_-]+", " ", t or "")).split()
+    for line in (rules or "").split("\n"):
+        left, sep, name = line.partition("=")
+        need = words_of(left)
+        if not (sep and need and name.strip()):
+            continue
+        for field in ("должность", "услуга"):
+            have = words_of(k.get(field, ""))
+            if all(any(h.startswith(w) for h in have) for w in need):
+                return name.strip()
+    return ""
+
+
 def vacancy_warnings(k):
     """Важные ограничения вакансии из возраста, комментария и доп. информации."""
     t = norm(f"{k.get('комментарий', '')} | {k.get('доп_инфо', '')}")
@@ -4103,6 +4122,7 @@ class App:
         self.svc_filter_on = tk.BooleanVar(value=False)   # показывать фильтр «Услуга» в поиске
         self.warn_on = tk.BooleanVar(value=False)          # строка «Важно» в подробной информации
         self.rates_on = tk.BooleanVar(value=True)          # блок «Ставки по городу»
+        self.ad_names = tk.StringVar(value=AD_NAMES_DEFAULT)   # «должность = название в объявлении»
         self.metro_filter_on = tk.BooleanVar(value=False)  # фильтр «Метро» в поиске
         self.f_metro = tk.StringVar()
         # фильтры проектов (оффлайн): какие услуги разрешены
@@ -4567,7 +4587,8 @@ class App:
                 ("тк", "Номер ТК"), ("дивизион", "Дивизион"), ("тип_тк", "Тип ТК"),
                 ("юрлицо", "Юр. лицо"), ("новое", "Новое")]),
             (col_right, "right", 14, [
-                ("предупр", "⚠ Важно"), ("должность", "Должность"), ("услуга", "Услуга"), ("чтс", "Уровень ЧТС"),
+                ("предупр", "⚠ Важно"), ("должность", "Должность"), ("объявл", "В объявлении"),
+                ("услуга", "Услуга"), ("чтс", "Уровень ЧТС"),
                 ("возраст", "Возраст"), ("колво", "Нужно людей"), ("ставка", "Ставка (авто)"),
                 ("доход", "Доход/мес"), ("выплаты", "Выплаты"), ("ур_комм", "⚠ Ур. в комм.")]),
             (col_wide, "wide", 10, [
@@ -4679,6 +4700,8 @@ class App:
                 self.svc_filter_on.set(bool(cfg.get("svc_filter", False)))
                 self.warn_on.set(bool(cfg.get("warn_on", False)))
                 self.rates_on.set(bool(cfg.get("rates_on", True)))
+                if isinstance(cfg.get("ad_names"), str):
+                    self.ad_names.set(cfg["ad_names"])
                 self.metro_filter_on.set(bool(cfg.get("metro_filter", False)))
                 if cfg.get("net_mode") in ("auto", "manual", "off"):
                     self.net_mode.set(cfg["net_mode"])
@@ -4764,6 +4787,7 @@ class App:
                     "svc_filter": self.svc_filter_on.get(),
                     "warn_on": self.warn_on.get(),
                     "rates_on": self.rates_on.get(),
+                    "ad_names": self.ad_names.get(),
                     "metro_filter": self.metro_filter_on.get(),
                     "net_mode": self.net_mode.get(),
                     "net_url": self.net_url.get(),
@@ -5098,23 +5122,11 @@ class App:
 
     # ---------- карта Купер: та же готовая Google-карта, что в расширении ----------
     def _open_app_window(self, url):
-        """Отдельное окно браузера без вкладок и адресной строки. Нет Chrome/Edge — обычная вкладка."""
-        roots = [os.environ.get(x) for x in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
-        tails = (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe",
-                 r"Yandex\YandexBrowser\Application\browser.exe")
-        for tail in tails:
-            for base in filter(None, roots):
-                exe = os.path.join(base, tail)
-                if os.path.exists(exe):
-                    try:
-                        # свой чистый профиль: блокировщики и прочие расширения не ломают карту
-                        profile = os.path.join(os.environ.get("LOCALAPPDATA") or BASE, "TochnoVSrok", "map_profile")
-                        subprocess.Popen([exe, f"--app={url}", "--window-size=900,800", f"--user-data-dir={profile}",
-                                          "--disable-extensions", "--no-first-run", "--no-default-browser-check"])
-                        return
-                    except Exception:
-                        log("Не удалось открыть окно карты", exc=True)
-        webbrowser.open(url)
+        """Карта открывается обычной вкладкой в браузере по умолчанию: там действуют его VPN и настройки."""
+        try:
+            webbrowser.open(url)
+        except Exception:
+            log("Не удалось открыть карту в браузере", exc=True)
 
     def _map_url(self, point=None):
         url = "https://www.google.com/maps/d/embed?mid=1_rqvEYSFbiTXfKsZwkhJtmRw8V2RcsY"   # та же, что в расширении
@@ -6397,6 +6409,18 @@ class App:
                         command=self.on_metro_filter_toggle).grid(row=6, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Показывать блок «Ставки по городу»", variable=self.rates_on,
                         command=self.on_rates_toggle).grid(row=7, column=0, sticky="w", pady=3)
+        ttk.Label(showf, text="Как называть в объявлении (должность = название):").grid(
+            row=8, column=0, sticky="w", pady=(8, 2))
+        ads = tk.Text(showf, height=4, width=46, wrap="none")
+        ads.insert("1.0", self.ad_names.get())
+        ads.grid(row=9, column=0, sticky="ew")
+
+        def save_ads(_event=None):
+            self.ad_names.set(ads.get("1.0", "end").strip())
+            self._save_config()
+            self._refresh_key_labels()
+        ads.bind("<FocusOut>", save_ads)
+        ads.bind("<KeyRelease>", save_ads)
 
         # --- Данные ---
         updf = ttk.LabelFrame(tab_data, text=" Обновление базы ", padding=12)
@@ -9224,7 +9248,7 @@ class App:
         return "\n".join(lines) + (f"\n[в таблице ЧТС: {lvl}]" if items else "")
 
     _OPT_KEYS = {"предупр", "дивизион", "район", "услуга", "тип_тк", "юрлицо", "чтс", "колво", "ур_комм", "возраст",
-                "доход", "новое", "выплаты", "нп", "метро"}
+                "доход", "новое", "выплаты", "нп", "метро", "объявл"}
 
     def _reshow_key_rows(self):
         """После смены вкладки вернуть все строки карточки (в Купере часть была скрыта), пустыми."""
@@ -9290,6 +9314,9 @@ class App:
                        if self.warn_on.get() and self._key else "")
                 lbl.config(foreground="#ff4d4d")
                 self.key_titles[key].config(foreground="#ff4d4d")
+            if key == "объявл":
+                val = ad_title(self.ad_names.get(), self._key) if self._key else ""
+                lbl.config(style="KeyWarn.TLabel" if val else "Key.TLabel")
             if key == "ур_комм":
                 lbl.config(style="KeyWarn.TLabel" if val else "Key.TLabel")
             if key == "доход":
