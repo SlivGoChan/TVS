@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.29.1350"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.29.2000"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -1319,7 +1319,11 @@ def _login_say(msg):
         pass
 
 
-def get_service():
+class LoginNeeded(Exception):
+    """Нет входа в Google: окно открываем только по кнопке в настройках."""
+
+
+def get_service(interactive=False):
     global _CREDS
     creds = None
     if os.path.exists(TOKEN_FILE):
@@ -1369,6 +1373,8 @@ def get_service():
         if creds is not None and creds.valid:
             _save_token(creds)
     if not creds or not creds.valid:
+        if not interactive:                     # само окно входа не выскакивает
+            raise LoginNeeded("войдите в Google: Настройки → Данные → «Войти в Google»")
         if not os.path.exists(CREDS_FILE):
             raise FileNotFoundError(
                 "Не найден credentials.json рядом с программой")
@@ -3881,6 +3887,16 @@ _PIN_TEXT = {"0288d1": "#29a3e8", "3949ab": "#7986cb", "0097a7": "#26c6da", "0f9
              "9c27b0": "#c062d4"}
 
 
+# Ссылки в «Купере» не показываем и не копируем: за них могут заблокировать на Авито
+_LINK_RX = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:ru|com|me|cc|gl|su|рф)(?:/\S*)?(?![\w@])", re.I)
+_LINK_LABEL_RX = re.compile(r"(?:яндекс[ .]*карт[ыа]?|2 ?[гg][ии]?[сs]|google[ .]*(?:maps|карты)?|гугл[ .]*карты|ссылка[^:]{0,30}|карт[ыа])\s*[:\-—–]*", re.I)
+
+
+def no_links(text):
+    lines = (_LINK_RX.sub("", x).strip() for x in (text or "").split("\n"))
+    return "\n".join(x for x in lines if x and not _LINK_LABEL_RX.fullmatch(x))
+
+
 def cooper_points_find(points, words):
     """Точки по городу из поиска: город в названии целым словом («Казань», но не «Казанская»).
     Если целиком не нашлось — по любой части названия и описания."""
@@ -5189,8 +5205,8 @@ class App:
         tree.delete(*tree.get_children())
         self._coop_texts = {}
         for p in found:
-            lines = [x.strip() for x in f"{p['name']}\n{p['desc']}".split("\n") if x.strip()]
-            if not lines:
+            lines = no_links(f"{p['name']}\n{p['desc']}").split("\n")
+            if not lines[0]:
                 continue
             color = (p.get("color") or "").lstrip("#").lower()
             tree.tag_configure("pin" + color, foreground=_PIN_TEXT.get(color, ""))
@@ -6388,7 +6404,7 @@ class App:
             def work():
                 mail = account_email()
                 text = (f"Вход выполнен: {mail}" if mail else
-                        "Почта неизвестна — нажмите «Войти заново»")
+                        "Почта неизвестна — нажмите «Войти в Google»")
                 self.root.after(0, lambda: show_email(text))
             threading.Thread(target=work, daemon=True).start()
 
@@ -6398,10 +6414,11 @@ class App:
                 return
             _drop_token()
             self.service = None
+            self._want_login = True
             show_email("Подтвердите вход в браузере, затем откройте настройки снова")
             self.reload()
 
-        ttk.Button(accf, text="Войти заново", command=relogin).pack(side="right")
+        ttk.Button(accf, text="Войти в Google", command=relogin).pack(side="right")
         ask_email()
 
         # --- Внешний вид ---
@@ -7382,7 +7399,8 @@ class App:
                 global LOGIN_HOOK
                 LOGIN_HOOK = self._progress
                 t_auth = time.monotonic()
-                self.service = get_service()
+                want, self._want_login = getattr(self, "_want_login", False), False
+                self.service = get_service(interactive=want)
                 log(f"Авторизация и создание клиента: {time.monotonic() - t_auth:.1f} с")
                 socket.setdefaulttimeout(180)
                 log("Google-сервис создан (авторизация ок)")
@@ -7409,6 +7427,12 @@ class App:
                 save_cache(records)
             if used_saved:                                # в фоне обновляем список рабочих адресов
                 threading.Thread(target=lambda: (probe_google_ips(), save_ips()), daemon=True).start()
+        except LoginNeeded as e:
+            msg = str(e)
+            log(msg)
+            self.set_status(msg)
+            self.root.after(0, lambda: self._finish_load(msg))
+            return
         except Exception as e:
             log(f"ОШИБКА ЗАГРУЗКИ: {e}", exc=True)
             _GOOD_IPS.clear()          # в следующий раз проверим адреса заново
@@ -9347,7 +9371,7 @@ class App:
         parts = []
         cr = getattr(self, "current_rate", None)
         if cr and cr.get("text"):
-            parts.append(str(cr["text"]).strip())
+            parts.append(no_links(str(cr["text"])))
         pl = self._payout_text()
         if pl:
             parts.append(pl)
