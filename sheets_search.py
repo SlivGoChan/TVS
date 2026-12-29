@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.28.2323"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.29.1243"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3909,7 +3909,9 @@ def cooper_points_summary(found):
 
 
 # Как должность называется в объявлении (меняется в настройках)
-AD_NAMES_DEFAULT = "Табакошоп универсал = продавец-кассир\nЗоомаркет универсал = продавец-кассир"
+AD_NAMES_OLD = "Табакошоп универсал = продавец-кассир\nЗоомаркет универсал = продавец-кассир"
+# в кавычках — только должность целиком (услуга «Универсальная…» не в счёт)
+AD_NAMES_DEFAULT = AD_NAMES_OLD + '\n"универсал" = работник торгового зала'
 
 
 def ad_title(rules, k):
@@ -3917,14 +3919,63 @@ def ad_title(rules, k):
     words_of = lambda t: norm(re.sub(r"[_-]+", " ", t or "")).split()
     for line in (rules or "").split("\n"):
         left, sep, name = line.partition("=")
-        need = words_of(left)
+        exact = left.strip().startswith('"') and left.strip().endswith('"')
+        need = words_of(left.strip().strip('"'))
         if not (sep and need and name.strip()):
+            continue
+        if exact:
+            if words_of(k.get("должность", "")) == need:
+                return name.strip()
             continue
         for field in ("должность", "услуга"):
             have = words_of(k.get(field, ""))
             if all(any(h.startswith(w) for h in have) for w in need):
                 return name.strip()
     return ""
+
+
+# Обязанности кратко (по hrprofimonsters.ru/lentaoffline); порядок важен
+DUTIES = [
+    ("помощник пекар", "Готовить продукты и тесто, помогать с выпечкой и упаковкой, убирать рабочее место."),
+    ("помощник повар", "Чистить и нарезать продукты, помогать повару готовить, мыть и убирать рабочее место."),
+    ("пекар", "Замешивать и формовать тесто, выпекать, украшать изделия, следить за качеством и чистотой."),
+    ("повар", "Готовить блюда по рецептам, следить за сроками и свежестью продуктов, за чистотой и оборудованием."),
+    ("прилавок", "Обслуживать и консультировать покупателей за прилавком, выкладывать товар, следить за сроками и чистотой."),
+    ("сервисн", "Обслуживать покупателей за прилавком, нарезать колбасу и сыр, выкладывать товар, следить за сроками."),
+    ("табакошоп", "Консультировать покупателей, принимать оплату на кассе, выкладывать товар, следить за сроками и порядком."),
+    ("зоомаркет", "Консультировать покупателей, принимать оплату на кассе, выкладывать товар, следить за сроками и порядком."),
+    ("продавец универсал", "Консультировать покупателей, принимать оплату на кассе, выкладывать товар, следить за сроками и порядком."),
+    ("универсал", "Выкладывать товар, проверять ценники и сроки годности, помогать покупателям, держать порядок в зале."),
+    ("ртз", "Выкладывать товар по схеме, проверять ценники и сроки годности, помогать покупателям, держать порядок."),
+    ("работник торгов", "Выкладывать товар по схеме, проверять ценники и сроки годности, помогать покупателям, держать порядок."),
+    ("продавец", "Консультировать покупателей, выкладывать товар, следить за сроками годности и порядком."),
+    ("кассир", "Принимать оплату, выдавать чеки и сдачу, оформлять возвраты, помогать покупателям."),
+    ("грузчик", "Разгружать машины, перевозить и расставлять товар на складе и в зале."),
+    ("дворник", "Убирать территорию и мусор у магазина, зимой чистить снег и лёд."),
+    ("мойщик", "Мыть посуду, инвентарь и рабочие поверхности, выносить мусор."),
+    ("опрр", "Принимать и разгружать товар с помощью техники, распределять по складу, следить за техникой."),
+    ("разнорабоч", "Убирать, помогать с разгрузкой и выкладкой товара, переносить грузы, помогать другим отделам."),
+    ("подсобн", "Убирать, помогать с разгрузкой и выкладкой товара, переносить грузы, помогать другим отделам."),
+    ("прессовщик", "Собирать и сортировать картон и упаковку, прессовать в тюки, убирать свою зону."),
+    ("уборщи", "Убирать зал, склад и санузлы, выносить мусор."),
+    ("фасовщик", "Фасовать и маркировать товар, проверять качество упаковки, убирать рабочее место.")]
+
+
+# Онлайн (hrprofimonsters.ru/lentaonline): «Универсал» тут другой
+DUTIES_ONLINE = [
+    ("вело", "Получать заказы и развозить их на велосипеде, общаться с клиентами и сотрудниками Ленты, следить за велосипедом."),
+    ("кгт", "Возить обычные и крупногабаритные заказы на своём вместительном авто с откидным задним рядом, общаться с клиентами."),
+    ("авто", "Получать заказы, загружать и развозить на авто, общаться с клиентами и сотрудниками Ленты."),
+    ("универсал", "Собирать заказы в приложении и самому доставлять их клиентам, работать по согласованному графику."),
+    ("пикер", "Собирать заказы в зале по приложению, проверять сроки и целостность, упаковывать и готовить для курьеров."),
+    ("сборщик", "Собирать заказы в зале по приложению, проверять сроки и целостность, упаковывать и готовить для курьеров."),
+    ("рдс", "Выдавать заказы Ozon по планшету, искать и пополнять товар на складе, следить за сроками и ротацией.")]
+
+
+def duties(job, table=DUTIES):
+    have = norm(re.sub(r"[_-]+", " ", job or "")).split()
+    return next((text for key, text in table
+                 if all(any(h.startswith(w) for h in have) for w in key.split())), "")
 
 
 def vacancy_warnings(k):
@@ -4621,7 +4672,7 @@ class App:
                 ("доход", "Доход/мес"), ("выплаты", "Выплаты"), ("ур_комм", "⚠ Ур. в комм.")]),
             (col_wide, "wide", 10, [
                 ("график", "График"), ("комментарий", "Коммент."),
-                ("доп_инфо", "Доп. инфо")]),
+                ("доп_инфо", "Доп. инфо"), ("обязан", "Обязанности")]),
         ]
         gap0 = self._key_gap
         for parent_, side_, tw_, items_ in key_layout:
@@ -4729,7 +4780,8 @@ class App:
                 self.warn_on.set(bool(cfg.get("warn_on", False)))
                 self.rates_on.set(bool(cfg.get("rates_on", True)))
                 if isinstance(cfg.get("ad_names"), str):
-                    self.ad_names.set(cfg["ad_names"])
+                    saved = cfg["ad_names"].strip()      # нетронутый старый список дополняем
+                    self.ad_names.set(AD_NAMES_DEFAULT if saved == AD_NAMES_OLD else saved)
                 self.metro_filter_on.set(bool(cfg.get("metro_filter", False)))
                 if cfg.get("net_mode") in ("auto", "manual", "off"):
                     self.net_mode.set(cfg["net_mode"])
@@ -9271,7 +9323,7 @@ class App:
             return ""
         return "\n".join(lines) + (f"\n[в таблице ЧТС: {lvl}]" if items else "")
 
-    _OPT_KEYS = {"предупр", "дивизион", "район", "услуга", "тип_тк", "юрлицо", "чтс", "колво", "ур_комм", "возраст",
+    _OPT_KEYS = {"обязан", "предупр", "дивизион", "район", "услуга", "тип_тк", "юрлицо", "чтс", "колво", "ур_комм", "возраст",
                 "доход", "новое", "выплаты", "нп", "метро", "объявл"}
 
     def _reshow_key_rows(self):
@@ -9355,6 +9407,9 @@ class App:
                 self.key_titles[key].config(style="KeyOkeyTitle.TLabel" if is_ok else "KeyTitle.TLabel")
                 if is_ok and (val or "").strip():
                     val = f"{val}   ● ОКЕЙ"
+            if key == "обязан":
+                table = {"Оффлайн": DUTIES, "Онлайн": DUTIES_ONLINE}.get(self._mode())
+                val = duties(self._key.get("должность", ""), table) if self._key and table else ""
             if key == "нп":                  # город в адресе не тот, что в колонке «Город»
                 bad = not cooper and bool(self._key and self._key.get("др_город"))
                 lbl.config(foreground="#ff4d4d" if bad else "")
@@ -10075,7 +10130,7 @@ class App:
                        if (x["book"], x["gid"]) in rate_sheets
                        and city_in_text(dom_city, x["search"]) and id(x) not in seen]
                       if dom_city else [])
-            self.rates = matched + others
+            self.rates = matched or others   # тариф найден — чужие услуги не показываем
             city_seen = bool(dom_city)
             if dom_city and via_region:
                 dom_note = (f"города «{self._key.get('город', '')}» нет в тарифах — "
@@ -10867,7 +10922,7 @@ class App:
             self._cards_width = width
             return
         self._cards_width = width
-        sign = (tuple(rows), width // 60, self.t["bg"])
+        sign = (tuple(rows), width // 60, self.t["bg"], self.bottom.winfo_height() // 40)
         if sign != self._cards_sign:
             self._cards_sign = sign
             box.canvas.configure(bg=self.t["bg"])
@@ -10901,7 +10956,7 @@ class App:
         self._rate_hidden = hidden
         need = box.inner.winfo_reqheight()
         # высота по содержимому; прокрутка — только если ставки заняли бы почти половину окна
-        height = max(30, min(need, max(200, int(self.root.winfo_height() * 0.45))))
+        height = max(30, min(need, max(80, int(self.bottom.winfo_height() * 0.4))))   # ниже — ключевые поля
         if int(box.canvas.cget("height")) != height:
             box.canvas.configure(height=height)
         if need <= height:
