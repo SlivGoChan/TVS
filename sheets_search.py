@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.30.1003"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.30.1731"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -1895,6 +1895,37 @@ def read_update_source(src, timeout=8):
         return None, None, f"{type(e).__name__}: {str(e)[:100]}"
 
 
+def update_extension():
+    """Скачивает подписанное расширение рядом с обновлением программы и раскладывает в папку TVS_расширение."""
+    import io
+    import zipfile
+    if not re.match(r"https?://", UPDATE_URL or "", re.I):
+        return
+    data, sig, err = read_update_source(UPDATE_URL.rsplit("/", 1)[0] + "/extension.zip", timeout=30)
+    if err or not verify_signature(data, sig, load_update_pubkey()):
+        log(f"Расширение не обновлено: {err or 'неверная подпись'}")
+        return
+    try:
+        dest = os.path.join(BASE, "TVS_расширение")
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            mark = os.path.join(dest, "version.txt")
+            if os.path.exists(mark):
+                with open(mark, "rb") as f:
+                    if f.read() == z.read("version.txt"):
+                        return
+            names = sorted(z.namelist(), key=lambda n: n == "version.txt")     # метку версии пишем последней
+            for name in names:
+                path = os.path.normpath(os.path.join(dest, name))
+                if not path.startswith(dest + os.sep) or name.endswith("/"):
+                    continue
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write(z.read(name))
+        log("Расширение обновлено: " + dest)
+    except Exception:
+        log("Не удалось обновить расширение", exc=True)
+
+
 def is_gsheet_source(src):
     s = (src or "").strip().strip('"')
     return bool(re.match(r"(?i)^gsheet:", s) or re.search(r"docs\.google\.com/spreadsheets/d/", s))
@@ -2095,6 +2126,10 @@ def estimate_income(inc, graph, A):
     if not inc:
         return ""
     shifts, hrs, d_s, d_h = parse_schedule(graph, A["shifts"], A["hours"])
+    cut = 0
+    if hrs > 4:                              # перерыв не оплачивается
+        hrs -= A.get("break", 0)
+        cut = A.get("break", 0)
     H = shifts * hrs
     kind = inc.get("kind")
     vals, extra = [], ""
@@ -2144,6 +2179,8 @@ def estimate_income(inc, graph, A):
         return f"{int(round(x / 100.0)) * 100:,}".replace(",", " ")
     txt = money(lo) if hi - lo < 100 else f"{money(lo)}–{money(hi)}"
     sched = f"{shifts:.0f} смен × {hrs:g} ч"
+    if cut:
+        sched += f" ({hrs + cut:g} ч − {cut:g} ч перерыв)"
     dfl = [n for n, d in (("смены", d_s), ("часы", d_h)) if d]
     if dfl:
         sched += f" (по умолч.: {', '.join(dfl)})"
@@ -4609,7 +4646,6 @@ class App:
         self._vac_box = [tk.Frame(self.tree_vac, bd=0, highlightthickness=0) for _ in range(4)]
         self._vac_box_last = None
         self.tree_vac.bind("<Button-1>", self._vac_click, add="+")
-        self.tree_vac.bind("<Motion>", self._warn_tip, add="+")
         self.tree_vac.bind("<Leave>", self._warn_tip_hide, add="+")
         self.tree_vac.bind("<Left>", lambda e: self._vac_shift_col(-1))
         self.tree_vac.bind("<Right>", lambda e: self._vac_shift_col(1))
@@ -5386,6 +5422,7 @@ class App:
              "units": self._num(self.inc_units, 100.0, 0, 5000),
              "orders": self._num(self.inc_orders, 4.5, 0, 20),
              "km": self._num(self.inc_km, 4.0, 0, 100)}
+        A = dict(A, **{"break": 1})
         return estimate_income(inc, graph, A)
 
     def _payout_value(self):
@@ -7661,6 +7698,7 @@ class App:
             if self.update_auto.get() and time.monotonic() >= self._upd_due:
                 self._upd_due = time.monotonic() + 1800
                 self.check_update()
+                threading.Thread(target=update_extension, daemon=True).start()
             if time.monotonic() >= getattr(self, "_marks_due", 0):
                 self._marks_due = time.monotonic() + 600
                 self._refresh_new_marks()
@@ -9469,6 +9507,8 @@ class App:
                 self.key_titles[key].config(style="KeyOkeyTitle.TLabel" if is_ok else "KeyTitle.TLabel")
                 if is_ok and (val or "").strip():
                     val = f"{val}   ● ОКЕЙ"
+            if key == "график" and self._key and self.current_vac is not None:
+                val = self._with_break(val)
             if key == "обязан":
                 table = {"Оффлайн": DUTIES, "Онлайн": DUTIES_ONLINE}.get(self._mode())
                 val = duties(self._key.get("должность", ""), table) if self._key and table else ""
@@ -10851,6 +10891,11 @@ class App:
         self.root.update()
         self.set_status("✓ Скопировано")
 
+    def _with_break(self, graph):
+        """Пометка о перерыве к графику (только для показа и копирования)."""
+        g = (graph or "").strip().rstrip(" .;,") or "график работы обсуждается на собеседовании"
+        return f"{g} (есть 1 час перерыва, он не оплачивается, подробности на собеседовании)"
+
     def copy(self, field):
         val = self._key.get(field, "")
         if field == "город":
@@ -10861,6 +10906,8 @@ class App:
             val = self._info_fallback()
         if field == "выплаты" and (val or "").strip():
             val = "Выплаты: " + val.strip()
+        if field == "график" and self._key:
+            val = self._with_break(val)
         self._clipboard(val)
 
     def copy_together(self):
@@ -10880,7 +10927,7 @@ class App:
         if k.get("ур_комм"):
             parts.append(f"Уровни оплаты в комментарии: {k['ур_комм']}")
         g = (k.get("график") or "").strip()
-        parts.append(f"График: {g if g else 'график работы обсуждается на собеседовании'}")
+        parts.append("График: " + self._with_break(g or 'график работы обсуждается на собеседовании'))
         c = (k.get("комментарий") or "").strip()
         parts.append(f"Комментарий: {c if c else COMMENT_FALLBACK}")
         pl = self._payout_text()          # Оффлайн: «Выплаты: …» последней строкой
@@ -10921,7 +10968,7 @@ class App:
         if k.get("ур_комм"):
             parts.append(f"Уровни оплаты в комментарии: {k['ур_комм']}")
         g = (k.get("график") or "").strip()
-        parts.append(f"График: {g if g else 'график работы обсуждается на собеседовании'}")
+        parts.append("График: " + self._with_break(g or 'график работы обсуждается на собеседовании'))
         if k.get("комментарий"):
             parts.append(f"Доп.информация: {k['комментарий']}")
         if k.get("контакт"):
