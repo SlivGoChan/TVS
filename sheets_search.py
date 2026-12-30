@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.30.1914"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.30.2113"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -5626,9 +5626,26 @@ class App:
                                         parent=self.root)
 
     def _ask_restart(self):
-        if messagebox.askyesno("Обновление", f"Установлена версия {self._update_ready}.\nПерезапустить программу сейчас?",
-                               parent=self.root):
-            self.restart_app()
+        """Плашка «Доступно обновление — Установить» внизу окна: ставит программу и расширение."""
+        if getattr(self, "_upd_bar", None):
+            self._upd_bar.destroy()
+        bar = self._upd_bar = ttk.Frame(self.root, padding=8, relief="solid", borderwidth=1)
+        bar.place(relx=0.5, rely=1.0, y=-8, anchor="s", relwidth=0.96)
+        label = ttk.Label(bar, text=f"Доступно обновление {self._update_ready}")
+        label.pack(side="left")
+
+        def install():
+            button.state(["disabled"])
+            label.config(text="Устанавливаю…")
+
+            def work():
+                update_extension()                       # свежее расширение — до перезапуска
+                self.root.after(0, self.restart_app)
+            threading.Thread(target=work, daemon=True).start()
+
+        ttk.Button(bar, text="✕", width=3, command=bar.destroy).pack(side="right")
+        button = ttk.Button(bar, text="Установить", command=install)
+        button.pack(side="right", padx=(0, 6))
 
     def rollback_version(self):
         """Вернуть прошлую версию программы (резервная копия, которую лаунчер делает при каждом обновлении).
