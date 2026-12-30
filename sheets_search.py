@@ -396,7 +396,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.29.2000"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.30.1002"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2042,7 +2042,7 @@ def _fl(v):
 _SCHED_PAIR = re.compile(r"(?<![\d/:.,])([1-7])\s*(?:/|х|x|\*|через)\s*([1-7])(?![\d/:.])", re.I)
 _HOURS_WORD = re.compile(r"(?<![\d:.,/])(\d{1,2})(?:[.,]5)?\s*(?:ч\b|час)", re.I)
 _TIME_RANGE = re.compile(r"(?<![\d:.])(\d{1,2})[:.](\d{2})\s*[-–—]\s*(\d{1,2})[:.](\d{2})(?!\d)")
-_FROM_TO = re.compile(r"(?<![а-я])с\s*(\d{1,2})(?:[:.]\d{2})?\s*до\s*(\d{1,2})(?:[:.]\d{2})?(?!\d)", re.I)
+_FROM_TO = re.compile(r"(?<![а-я])с\s*(\d{1,2})(?:[:.]\d{2})?\s*(?:ч\.?\s*)?до\s*(\d{1,2})(?:[:.]\d{2})?(?!\d)", re.I)
 _HOUR_DASH = re.compile(r"(?<![\d:.,/])(\d{1,2})\s*[-–—]\s*(\d{1,2})(?![\d:.,/])")
 
 
@@ -2063,7 +2063,9 @@ def parse_schedule(text, d_shifts=15.0, d_hours=12.0):
             shifts = 30.4 * 5 / 7
         elif re.search(r"шестидневк|(?<!\d)6\s*дн(?:ей|я)", t):
             shifts = 30.4 * 6 / 7
-    m = _HOURS_WORD.search(t)
+    # «с 20-08ч»: 08 — конец смены, а не длительность
+    m = next((x for x in _HOURS_WORD.finditer(t)
+              if not re.search(r"(?:[-–—]|(?<![а-я])с|\d\s*(?:ч\.?\s*)?до)\s*$", t[:x.start()])), None)
     if m and 3 <= int(m.group(1)) <= 14:
         hours = float(m.group(1))
     if hours is None:
@@ -3897,6 +3899,15 @@ def no_links(text):
     return "\n".join(x for x in lines if x and not _LINK_LABEL_RX.fullmatch(x))
 
 
+# Телефоны и ссылки в копируемое не попадают: за них на Авито блокируют
+_BAN_RX = re.compile(r"(?:https?://|www\.)\S+|(?<![\w@.])(?:[\w-]+\.)?(?:avito\.ru|yandex\.ru|2gis\.\w+|clck\.ru)\S*"
+                     r"|(?<![\d])(?:\+7|[78])[ \t(-]*\d{3}[ \t)-]*\d{3}[ \t-]*\d{2}[ \t-]*\d{2}(?!\d)", re.I)
+
+
+def no_contacts(text):
+    return _BAN_RX.sub("", str(text))
+
+
 def cooper_points_find(points, words):
     """Точки по городу из поиска: город в названии целым словом («Казань», но не «Казанская»).
     Если целиком не нашлось — по любой части названия и описания."""
@@ -3992,6 +4003,18 @@ def duties(job, table=DUTIES):
     have = norm(re.sub(r"[_-]+", " ", job or "")).split()
     return next((text for key, text in table
                  if all(any(h.startswith(w) for h in have) for w in key.split())), "")
+
+
+# Купер, кратко (hrprofimonsters.ru/kuper)
+def cooper_duties(role):
+    role = norm(role or "")
+    if "сборщик" in role:
+        return ("Сбор заказов по приложению", "Оплата на кассе корпоративной картой",
+                "Упаковка и передача курьеру", "Звонки клиентам для уточнения")
+    if "курьер" in role:
+        return ("Приём заказов в приложении", "Доставка по ближайшим районам",
+                "Нужен телефон на Android или iOS")
+    return ()
 
 
 def vacancy_warnings(k):
@@ -4207,7 +4230,8 @@ class App:
 
         # настройки (сохраняются в конфиг)
         self.only_active = tk.BooleanVar(value=True)
-        self.show_inactive = tk.BooleanVar(value=False)      # неактуальные вакансии серым в конце списка
+        self.copy_route = tk.BooleanVar(value=False)         # маршрут в тексте точки Купера
+        self.show_inactive = tk.BooleanVar(value=True)      # неактуальные вакансии серым в конце списка
         self.dense = tk.BooleanVar(value=False)              # плотный режим интерфейса
         self.inactive_color = tk.StringVar(value="")         # свой цвет неактуальных строк (пусто — серый по теме)
         self.topmost = tk.BooleanVar(value=False)
@@ -4216,7 +4240,7 @@ class App:
         # False — по обычной ставке из таблицы
         self.use_special = tk.BooleanVar(value=False)
         self.svc_filter_on = tk.BooleanVar(value=False)   # показывать фильтр «Услуга» в поиске
-        self.warn_on = tk.BooleanVar(value=False)          # строка «Важно» в подробной информации
+        self.warn_on = tk.BooleanVar(value=True)          # строка «Важно» в подробной информации
         self.rates_on = tk.BooleanVar(value=True)          # блок «Ставки по городу»
         self.ad_names = tk.StringVar(value=AD_NAMES_DEFAULT)   # «должность = название в объявлении»
         self.metro_filter_on = tk.BooleanVar(value=False)  # фильтр «Метро» в поиске
@@ -4784,7 +4808,7 @@ class App:
                 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
                 self.only_active.set(bool(cfg.get("only_active", True)))
-                self.show_inactive.set(bool(cfg.get("show_inactive", False)))
+                self.show_inactive.set(bool(cfg.get("show_inactive2", True)))
                 if "dense" in cfg:
                     self.dense.set(bool(cfg.get("dense")))
                 else:
@@ -4793,7 +4817,8 @@ class App:
                 self.topmost.set(bool(cfg.get("topmost", False)))
                 self.theme_name = cfg.get("theme", self.theme_name)
                 self.svc_filter_on.set(bool(cfg.get("svc_filter", False)))
-                self.warn_on.set(bool(cfg.get("warn_on", False)))
+                self.warn_on.set(bool(cfg.get("warn_on2", True)))
+                self.copy_route.set(bool(cfg.get("copy_route", False)))
                 self.rates_on.set(bool(cfg.get("rates_on", True)))
                 if isinstance(cfg.get("ad_names"), str):
                     saved = cfg["ad_names"].strip()      # нетронутый старый список дополняем
@@ -4874,14 +4899,15 @@ class App:
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump({
                     "only_active": self.only_active.get(),
-                    "show_inactive": self.show_inactive.get(),
+                    "show_inactive2": self.show_inactive.get(),
                     "dense": self.dense.get(),
                     "layout_mode": self.layout_mode.get(),
                     "inactive_color": self.inactive_color.get(),
                     "topmost": self.topmost.get(),
                     "theme": self.theme_var.get(),
                     "svc_filter": self.svc_filter_on.get(),
-                    "warn_on": self.warn_on.get(),
+                    "warn_on2": self.warn_on.get(),
+                    "copy_route": self.copy_route.get(),
                     "rates_on": self.rates_on.get(),
                     "ad_names": self.ad_names.get(),
                     "metro_filter": self.metro_filter_on.get(),
@@ -5043,6 +5069,15 @@ class App:
         rsb.grid(row=1, column=1, sticky="ns")
         rt.configure(yscrollcommand=rsb.set)
         rt.bind("<<TreeviewSelect>>", self._cooper_rate_select)
+        duty = self._coop_duty = ttk.Label(rf, text="", justify="left", wraplength=540)
+        duty.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        def show_duties(_event=None):
+            sel = rt.selection()
+            items = cooper_duties(rt.set(sel[0], "role")) if sel else ()
+            duty.config(text="Обязанности:\n" + "\n".join("• " + x for x in items) if items else "")
+
+        rt.bind("<<TreeviewSelect>>", show_duties, add="+")
         rt.bind("<Double-1>", lambda e: self.open_rate())
 
         fr = self._coop_fr = ttk.Frame(self.pane2)
@@ -5232,7 +5267,8 @@ class App:
         sel = self._coop_tree.selection()
         if sel:
             self.root.clipboard_clear()
-            self.root.clipboard_append(self._coop_texts.get(sel[0], ""))
+            text = self._coop_texts.get(sel[0], "")
+            self.root.clipboard_append(no_contacts(text if self.copy_route.get() else text.split("\n")[0]).strip())
             self.set_status("Точка скопирована")
 
     def _apply_rates_visibility(self):
@@ -6486,6 +6522,8 @@ class App:
                         command=self.on_new_marks_toggle).grid(row=3, column=0, sticky="w", pady=(8, 3))
         ttk.Checkbutton(showf, text="Показывать фильтр «Услуга» в поиске", variable=self.svc_filter_on,
                         command=self.on_svc_filter_toggle).grid(row=4, column=0, sticky="w", pady=3)
+        ttk.Checkbutton(showf, text="Купер: копировать маршрут вместе с адресом", variable=self.copy_route,
+                        command=self._save_config).grid(row=30, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Предупреждения по вакансии (возраст, опыт, пол)", variable=self.warn_on,
                         command=self.on_warn_toggle).grid(row=5, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Показывать фильтр «Метро» в поиске", variable=self.metro_filter_on,
@@ -10801,6 +10839,9 @@ class App:
 
     # ---------- копирование ----------
     def _clipboard(self, text):
+        text = text or ""
+        if self._mode() == "Купер":          # в других разделах номера директоров нужны для amoCRM
+            text = no_contacts(text)
         if not text or not str(text).strip():
             self.set_status("Пусто")
             return
