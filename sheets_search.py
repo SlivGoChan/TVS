@@ -152,6 +152,10 @@ _SENT_END = re.compile(r"(?<=[а-яa-z\d])\.\s*(?=[А-ЯA-Z])|[;\n]")
 def _cl_prep(text):
     """Текст комментария: без невидимых символов, обычные пробелы, ё→е, регистр сохраняем."""
     t = (text or "").translate(_NORM_TBL).replace("ё", "е").replace("Ё", "Е")
+    # графики «2/2, 3/2, 4/3» — не уровни оплаты
+    t = re.sub(r"(?<![\d/])(?:2/2|3/3|3/2|4/2|4/3|5/2|6/1|2/1|1/3)(?![\d/])", "§", t)
+    # «… 5ур. 4. Г-2: …» — 4 это номер пункта списка, а не уровень
+    t = re.sub(r"(^|[.;!?]\s+)\d{1,2}[.)](?=\s+[А-ЯЁA-Z])", r"\1§", t)
     # «+1 ур к ЧТС» — это прибавка, а не уровень
     return re.sub(r"\+\s*\d\s*ур(?:\.|ов\w*)?", " ", t)
 
@@ -409,7 +413,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.31.1402"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.31.1414"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3877,7 +3881,10 @@ _GRAPH_BITS = re.compile(
 
 def graph_from_comment(graph, comment):
     if graph and not _VAGUE_GRAPH.search(graph):
-        return graph
+        rx = r"(?<![\d./:])[1-7]/[1-7](?![\d/]|[.:]\d|\s*(?:год|лет|ставк))"
+        have = re.findall(rx, graph)
+        extra = [x for x in dict.fromkeys(re.findall(rx, comment or "")) if x not in have]
+        return f"{graph}; также {', '.join(extra)}" if have and extra else graph
     bits = []
     for m in _GRAPH_BITS.finditer(comment or ""):
         if m.group(0).lower() not in [b.lower() for b in bits]:
