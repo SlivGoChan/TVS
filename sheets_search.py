@@ -82,6 +82,19 @@ MODES = {
     },
 }
 
+# Листы потребности по годам: переключаются в «Настройки → Данные»
+YEAR_SHEETS = {"2026": {"Оффлайн": 1579328467, "Онлайн": 541221892},
+               "2027": {"Оффлайн": 1016714311, "Онлайн": 1786913934}}
+CURRENT_YEAR = "2026"
+
+
+def set_year(year):
+    global CURRENT_YEAR
+    CURRENT_YEAR = year if year in YEAR_SHEETS else "2026"
+    for mode, gid in YEAR_SHEETS[CURRENT_YEAR].items():
+        MODES[mode]["vacancies"] = [("Лента", gid)]
+
+
 # Услуги Оффлайн (старые тарифы, лист "Лента Цены ОФФЛАЙН(оригинал)").
 # В настройках внизу окна можно включать/выключать каждую.
 OFFLINE_SERVICES = [
@@ -396,7 +409,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.30.2218"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.31.1349"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -1660,6 +1673,8 @@ def load_all(service, progress=None, errors=None, previous=None):
             continue
         first_new = len(records)
         header = rows[0] if rows else []
+        if header and str(header[0]).replace(" ", "").isdigit() and props["sheetId"] == YEAR_SHEETS["2027"]["Оффлайн"]:
+            header = []                      # в оффлайне 2027 нет шапки: первая строка — уже вакансия
         for idx, row in enumerate(rows):
             cells = [str(c) for c in row]
             text = " | ".join(c for c in cells if c.strip())
@@ -3779,11 +3794,12 @@ def _extract_vacancy_raw(rec):
             "контакт": by(11) + (" | " + by(12) if by(12) else ""),
         }
 
-    if rec.get("gid") == 541221892 or "онлайн" in sheet:
+    if rec.get("gid") in (541221892, 1786913934) or "онлайн" in sheet:
         tip = by(2)
         return {
             "тк": tk_num(),
-            "дивизион": (by(hdr_idx("дивизион")) if hdr_idx("дивизион") is not None else ""),
+            "дивизион": (by(hdr_idx("дивизион")) if hdr_idx("дивизион") is not None else
+                         by(5) if len(hdr_n) > 5 and hdr_n[4].startswith("город") and hdr_n[5].startswith("город") else ""),
             "адрес": by(3),
             "город": by(4),
             "должность": by(7),
@@ -3848,12 +3864,35 @@ def other_town(addr, city):
     return "" if any(a.startswith(x) or x.startswith(a) for x in names) else m.group(1)
 
 
+# График «узнаете на собеседовании», а сам он написан в комментарии — берём из комментария
+_VAGUE_GRAPH = re.compile(r"собесед|обсужда|уточн", re.I)
+_GRAPH_BITS = re.compile(
+    r"(?<![\d./:])[1-7]/[1-7](?![\d/]|[.:]\d|\s*(?:год|лет|ставк))"
+    r"|(?:(?<![а-я])с\s*)?(?<![\d.])\d{1,2}[:.]\d\d\s*(?:-|–|—|до)\s*\d{1,2}[:.]\d\d"
+    r"|(?<![а-я])с\s*\d{1,2}(?:\s*ч\.?)?\s*до\s*\d{1,2}(?![\d./])(?:\s*ч(?:ас\w*)?(?![а-я]))?"
+    r"|(?<![\d./])\d{1,2}\s*-\s*\d{1,2}\s*ч(?:ас\w*)?(?![а-я])"
+    r"|по\s*\d{1,2}\s*час\w*|гибк\w+(?:\s+график)?|скользящ\w+(?:\s+график)?"
+    r"|(?<![а-я])в (?:день|ночь)(?![а-я])", re.I)
+
+
+def graph_from_comment(graph, comment):
+    if graph and not _VAGUE_GRAPH.search(graph):
+        return graph
+    bits = []
+    for m in _GRAPH_BITS.finditer(comment or ""):
+        if m.group(0).lower() not in [b.lower() for b in bits]:
+            bits.append(m.group(0))
+    return ", ".join(bits) or graph
+
+
 def _ev_entry(rec):
     """(rec, поля вакансии, нормализованные поля) — считается один раз на строку базы.
     Поиск по тысячам строк раньше заново разбирал каждую строку при каждом нажатии клавиши."""
     ent = _EV_CACHE.get(id(rec))
     if ent is None or ent[0] is not rec:
         k = _extract_vacancy_raw(rec)
+        if rec.get("book") != "Дом Лента":
+            k["график"] = graph_from_comment(k.get("график", ""), k.get("комментарий", ""))
         k["др_город"] = other_town(k.get("адрес", ""), k.get("город", ""))
         if k["др_город"]:
             k["нп"] = f"⚠ {k['др_город']}, а не {k.get('город', '')}!"
@@ -4159,7 +4198,7 @@ def is_active_vacancy(rec):
         return False
 
     sheet = rec["sheet"].lower()
-    if rec.get("gid") == 1579328467 or "оффлайн" in sheet:
+    if rec.get("gid") in (1579328467, 1016714311) or "оффлайн" in sheet:
         # только "Актуально"
         if "не актуальн" in status or "актуальн" not in status:
             return False
@@ -4843,6 +4882,7 @@ class App:
             if os.path.exists(CONFIG_FILE):
                 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
+                set_year(str(cfg.get("year", "2026")))
                 self.only_active.set(bool(cfg.get("only_active", True)))
                 self.show_inactive.set(bool(cfg.get("show_inactive2", True)))
                 if "dense" in cfg:
@@ -4934,6 +4974,7 @@ class App:
             import json
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump({
+                    "year": CURRENT_YEAR,
                     "only_active": self.only_active.get(),
                     "show_inactive2": self.show_inactive.get(),
                     "dense": self.dense.get(),
@@ -6479,6 +6520,24 @@ class App:
         tab_look, tab_list, tab_data = _tab("Внешний вид"), _tab("Список вакансий"), _tab("Данные")
         tab_proj = _tab("Проекты (Оффлайн)")
         tab_inc, tab_pay, tab_upd = _tab("Доход"), _tab("Выплаты"), _tab("Обновление программы")
+
+        # --- Год таблиц потребности ---
+        yearf = ttk.LabelFrame(tab_data, text=" Таблицы потребности ", padding=12)
+        yearf.grid(row=10, column=0, sticky="ew", pady=(10, 0))
+        ttk.Label(yearf, text="Год (Онлайн и Оффлайн):").pack(side="left")
+        year_box = ttk.Combobox(yearf, values=list(YEAR_SHEETS), state="readonly", width=8)
+        year_box.set(CURRENT_YEAR)
+        year_box.pack(side="left", padx=(8, 0))
+
+        def change_year(_event=None):
+            if self._loading:                    # посреди загрузки листы не меняем
+                year_box.set(CURRENT_YEAR)
+                return
+            set_year(year_box.get())
+            self._save_config()
+            self.reload()
+
+        year_box.bind("<<ComboboxSelected>>", change_year)
 
         # --- Вход в Google (вкладка «Данные») ---
         accf = ttk.LabelFrame(tab_data, text=" Вход в Google ", padding=12)
@@ -10909,7 +10968,7 @@ class App:
     def _with_break(self, graph):
         """Пометка о перерыве к графику (только для показа и копирования)."""
         g = (graph or "").strip().rstrip(" .;,") or "график работы обсуждается на собеседовании"
-        return f"{g} (есть 1 час перерыва, он не оплачивается, подробности на собеседовании)"
+        return f"{g} (есть 1 час перерыва, он не оплачивается, сможете узнать подробности на собеседовании)"
 
     def copy(self, field):
         val = self._key.get(field, "")
