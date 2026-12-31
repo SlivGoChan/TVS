@@ -409,7 +409,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.31.1349"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2026.12.31.1402"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -3885,6 +3885,18 @@ def graph_from_comment(graph, comment):
     return ", ".join(bits) or graph
 
 
+# Фильтр «График»: ищем в поле графика и в комментарии
+SCHED_CHOICES = {"2/2": r"(?<![\d/.])2/2(?![\d/])", "3/3": r"(?<![\d/.])3/3(?![\d/])",
+                 "4/2": r"(?<![\d/.])4/2(?![\d/])", "4/3": r"(?<![\d/.])4/3(?![\d/])",
+                 "5/2": r"(?<![\d/.])5/2(?![\d/])", "6/1": r"(?<![\d/.])6/1(?![\d/])",
+                 "гибкий": r"гибк", "в день": r"(?<![а-я])(?:день|дневн)", "в ночь": r"(?<![а-я])(?:ночь|ночн)"}
+
+
+def sched_match(choice, k):
+    text = norm(f"{k.get('график', '')} {k.get('комментарий', '')}")
+    return re.search(SCHED_CHOICES.get(choice, re.escape(choice)), text) is not None
+
+
 def _ev_entry(rec):
     """(rec, поля вакансии, нормализованные поля) — считается один раз на строку базы.
     Поиск по тысячам строк раньше заново разбирал каждую строку при каждом нажатии клавиши."""
@@ -4319,8 +4331,10 @@ class App:
         self.warn_on = tk.BooleanVar(value=True)          # строка «Важно» в подробной информации
         self.rates_on = tk.BooleanVar(value=True)          # блок «Ставки по городу»
         self.ad_names = tk.StringVar(value=AD_NAMES_DEFAULT)   # «должность = название в объявлении»
+        self.sched_filter_on = tk.BooleanVar(value=False)  # фильтр «График» в поиске
         self.metro_filter_on = tk.BooleanVar(value=False)  # фильтр «Метро» в поиске
         self.f_metro = tk.StringVar()
+        self.f_sched = tk.StringVar()
         # фильтры проектов (оффлайн): какие услуги разрешены
         self.svc_vars = {name: tk.BooleanVar(value=True) for name in OFFLINE_SERVICES}
         # таблица ставки для каждой услуги (галочка выключена -> считаем "Авто по ЧТС")
@@ -4645,6 +4659,11 @@ class App:
         self.cb_metro = ttk.Combobox(filt, textvariable=self.f_metro, width=12,
                                      postcommand=self._fill_metro)
         self._layout_metro()
+        self.f_sched.trace_add("write", self._on_filter_soon)
+        self.lbl_sched = ttk.Label(filt, text="График:")
+        self.cb_sched = ttk.Combobox(filt, textvariable=self.f_sched, width=12,
+                                     values=["(любой)"] + list(SCHED_CHOICES))
+        self._layout_sched()
         filt.bind("<Configure>", calm(self.root, lambda e: self.lbl_geo.configure(wraplength=max(110, int(e.width * 0.28)))))
         self._build_leads_view()
 
@@ -4900,6 +4919,7 @@ class App:
                     saved = cfg["ad_names"].strip()      # нетронутый старый список дополняем
                     self.ad_names.set(AD_NAMES_DEFAULT if saved == AD_NAMES_OLD else saved)
                 self.metro_filter_on.set(bool(cfg.get("metro_filter", False)))
+                self.sched_filter_on.set(bool(cfg.get("sched_filter", False)))
                 if cfg.get("net_mode") in ("auto", "manual", "off"):
                     self.net_mode.set(cfg["net_mode"])
                 if cfg.get("net_url"):
@@ -4988,6 +5008,7 @@ class App:
                     "rates_on": self.rates_on.get(),
                     "ad_names": self.ad_names.get(),
                     "metro_filter": self.metro_filter_on.get(),
+                    "sched_filter": self.sched_filter_on.get(),
                     "net_mode": self.net_mode.get(),
                     "net_url": self.net_url.get(),
                     "net_ip": self.net_ip.get(),
@@ -5048,6 +5069,20 @@ class App:
             if self.f_service.get() != "(все услуги)":
                 self.f_service.set("(все услуги)")
 
+    def _layout_sched(self):
+        if self.sched_filter_on.get():
+            self.lbl_sched.grid(row=3, column=0, sticky="w", pady=(6, 0))
+            self.cb_sched.grid(row=3, column=1, columnspan=3, sticky="ew", padx=(4, 8), pady=(6, 0))
+        else:
+            self.lbl_sched.grid_remove()
+            self.cb_sched.grid_remove()
+            if self.f_sched.get():
+                self.f_sched.set("")
+
+    def _toggle_sched(self):
+        self._layout_sched()
+        self._save_config()
+
     def _layout_metro(self):
         if self.metro_filter_on.get():
             self.lbl_metro.grid(row=2, column=0, sticky="w", pady=(6, 0))
@@ -5079,6 +5114,7 @@ class App:
     def on_metro_filter_toggle(self):
         self._save_config()
         self._layout_metro()
+        self._layout_sched()
         self.search_vacancies()
 
     def _hide_warn(self):
@@ -6639,6 +6675,8 @@ class App:
                         command=self._save_config).grid(row=30, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Предупреждения по вакансии (возраст, опыт, пол)", variable=self.warn_on,
                         command=self.on_warn_toggle).grid(row=5, column=0, sticky="w", pady=3)
+        ttk.Checkbutton(showf, text="Показывать фильтр «График» в поиске", variable=self.sched_filter_on,
+                        command=self._toggle_sched).grid(row=31, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Показывать фильтр «Метро» в поиске", variable=self.metro_filter_on,
                         command=self.on_metro_filter_toggle).grid(row=6, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Показывать блок «Ставки по городу»", variable=self.rates_on,
@@ -8586,6 +8624,7 @@ class App:
         self.f_age.set("")
         self.f_dist.set("")
         self.f_metro.set("")
+        self.f_sched.set("")
         self.query.set("")
         self.query_tk.set("")
         if self._mode() != "Купер":
@@ -9036,8 +9075,11 @@ class App:
         metro_f = norm(self.f_metro.get() or "").strip()
         if metro_f.startswith("(") or not self.metro_filter_on.get():
             metro_f = ""
+        sched_f = norm(self.f_sched.get() or "").strip()
+        if sched_f.startswith("(") or not self.sched_filter_on.get():
+            sched_f = ""
         if (not words and not job_f and not city_f and not svc_f and not age_on and not dist_typed
-                and not metro_f
+                and not metro_f and not sched_f
                 and not tk_digits and not self._okey_tab()):
             self._update_job_choices(set(), False)
             self.set_status("Введите улицу, город или выберите должность")
@@ -9141,6 +9183,9 @@ class App:
                             and svc_f not in norm(canon_)):
                         continue
 
+                if sched_f and not sched_match(sched_f, k):
+                    continue
+
                 # фильтр по метро: станция есть среди ближайших к адресу
                 if metro_f and not any(metro_f in norm(st.get("name", ""))
                                        for st in (dres or {}).get("m") or []):
@@ -9222,6 +9267,8 @@ class App:
             fparts.append("район")
         if metro_f:
             fparts.append("метро")
+        if sched_f:
+            fparts.append("график")
         ffilt = (" + фильтр: " + "+".join(fparts)) if fparts else ""
         st = f"Найдено: {len(self.vacancies)}{extra}{filt}{ffilt}"
         if scope_city:
