@@ -413,7 +413,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2026.12.31.1414"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2027.01.01.0324"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2626,11 +2626,16 @@ def _geo_throttle():
         _geo_last[0] = time.time()
 
 
+NEED_COORDS = False      # включены расстояния: доискиваем координаты и там, где район уже есть
+
+
 def geo_fresh(res, city=""):
     """Нужно ли перепроверять запись кэша районов."""
     if not isinstance(res, dict):
         return False
     if is_region_name(norm(city)) and "loc" not in res:       # для областей нужен ещё и населённый пункт
+        return False
+    if NEED_COORDS and res.get("lat") is None and not res.get("cv"):
         return False
     if res.get("d") or res.get("s"):
         # Старые записи районов без поля метро нужно один раз обновить.
@@ -4338,6 +4343,8 @@ class App:
         self.warn_on = tk.BooleanVar(value=True)          # строка «Важно» в подробной информации
         self.rates_on = tk.BooleanVar(value=True)          # блок «Ставки по городу»
         self.ad_names = tk.StringVar(value=AD_NAMES_DEFAULT)   # «должность = название в объявлении»
+        self.show_near = tk.BooleanVar(value=False)        # расстояния до других адресов
+        self.near_count = tk.StringVar(value="5")          # сколько соседних адресов показывать
         self.sched_filter_on = tk.BooleanVar(value=False)  # фильтр «График» в поиске
         self.metro_filter_on = tk.BooleanVar(value=False)  # фильтр «Метро» в поиске
         self.f_metro = tk.StringVar()
@@ -4671,7 +4678,7 @@ class App:
         self.cb_sched = ttk.Combobox(filt, textvariable=self.f_sched, width=12,
                                      values=["(любой)"] + list(SCHED_CHOICES))
         self._layout_sched()
-        filt.bind("<Configure>", calm(self.root, lambda e: self.lbl_geo.configure(wraplength=max(110, int(e.width * 0.28)))))
+        filt.bind("<Configure>", calm(self.root, lambda e: self.lbl_geo.configure(wraplength=max(110, e.width - 20))))
         self._build_leads_view()
 
         # ----- три блока в одной панели: границы между ними можно тянуть мышью -----
@@ -4813,7 +4820,7 @@ class App:
                 ("доход", "Доход/мес"), ("выплаты", "Выплаты"), ("ур_комм", "⚠ Ур. в комм.")]),
             (col_wide, "wide", 10, [
                 ("график", "График"), ("комментарий", "Коммент."),
-                ("доп_инфо", "Доп. инфо"), ("обязан", "Обязанности")]),
+                ("доп_инфо", "Доп. инфо"), ("обязан", "Обязанности"), ("рядом", "Другие адреса")]),
         ]
         gap0 = self._key_gap
         for parent_, side_, tw_, items_ in key_layout:
@@ -4927,6 +4934,10 @@ class App:
                     self.ad_names.set(AD_NAMES_DEFAULT if saved == AD_NAMES_OLD else saved)
                 self.metro_filter_on.set(bool(cfg.get("metro_filter", False)))
                 self.sched_filter_on.set(bool(cfg.get("sched_filter", False)))
+                self.show_near.set(bool(cfg.get("show_near", False)))
+                self.near_count.set(str(cfg.get("near_count", "5")))
+                global NEED_COORDS
+                NEED_COORDS = self.show_near.get()
                 if cfg.get("net_mode") in ("auto", "manual", "off"):
                     self.net_mode.set(cfg["net_mode"])
                 if cfg.get("net_url"):
@@ -5016,6 +5027,8 @@ class App:
                     "ad_names": self.ad_names.get(),
                     "metro_filter": self.metro_filter_on.get(),
                     "sched_filter": self.sched_filter_on.get(),
+                    "show_near": self.show_near.get(),
+                    "near_count": self.near_count.get(),
                     "net_mode": self.net_mode.get(),
                     "net_url": self.net_url.get(),
                     "net_ip": self.net_ip.get(),
@@ -5075,6 +5088,31 @@ class App:
             self.btn_reset.grid(row=0, column=5, columnspan=2, sticky="e")
             if self.f_service.get() != "(все услуги)":
                 self.f_service.set("(все услуги)")
+        self._arrange_filters()
+
+    def _arrange_filters(self):
+        """Фильтры ровной сеткой: по два в строке, выключенные в настройках места не занимают."""
+        if not hasattr(self, "cb_sched"):
+            return                                   # ещё не все поля созданы
+        labels = {w.cget("text"): w for w in self.filt_fr.winfo_children() if isinstance(w, ttk.Label)}
+        items = [(labels.get("Должность:"), self.cb_job, True), (labels.get("Город:"), self.cb_city, True),
+                 (labels.get("Возраст:"), self.cb_age, True), (labels.get("Район:"), self.cb_dist, True),
+                 (self.lbl_service, self.cb_service, self.svc_filter_on.get()),
+                 (self.lbl_metro, self.cb_metro, self.metro_filter_on.get()),
+                 (self.lbl_sched, self.cb_sched, self.sched_filter_on.get())]
+        for col, weight in enumerate((0, 1, 0, 1, 0, 0, 0)):
+            self.filt_fr.columnconfigure(col, weight=weight, uniform="filters" if weight else "")
+        n = 0
+        for label, box, shown in items:
+            if not shown:
+                label.grid_remove()
+                box.grid_remove()
+                continue
+            row, col = n // 2, n % 2 * 2
+            label.grid(row=row, column=col, columnspan=1, sticky="w", pady=(6 if row else 0, 0))
+            box.grid(row=row, column=col + 1, columnspan=1, sticky="ew", padx=(4, 8), pady=(6 if row else 0, 0))
+            n += 1
+        self.lbl_geo.grid(row=(n + 1) // 2, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
     def _layout_sched(self):
         if self.sched_filter_on.get():
@@ -5085,6 +5123,7 @@ class App:
             self.cb_sched.grid_remove()
             if self.f_sched.get():
                 self.f_sched.set("")
+        self._arrange_filters()
 
     def _toggle_sched(self):
         self._layout_sched()
@@ -5099,6 +5138,7 @@ class App:
             self.cb_metro.grid_remove()
             if self.f_metro.get():
                 self.f_metro.set("")
+        self._arrange_filters()
 
     def _fill_metro(self):
         """Станции рядом с вакансиями текущей вкладки (и выбранного города)."""
@@ -6682,6 +6722,14 @@ class App:
                         command=self._save_config).grid(row=30, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Предупреждения по вакансии (возраст, опыт, пол)", variable=self.warn_on,
                         command=self.on_warn_toggle).grid(row=5, column=0, sticky="w", pady=3)
+        ttk.Checkbutton(showf, text="Расстояния до других адресов (в ключевых полях)", variable=self.show_near,
+                        command=self._toggle_near).grid(row=32, column=0, sticky="w", pady=3)
+        nearf = ttk.Frame(showf)
+        nearf.grid(row=33, column=0, sticky="w", pady=3)
+        ttk.Label(nearf, text="Сколько соседних адресов:").pack(side="left")
+        near_box = ttk.Combobox(nearf, textvariable=self.near_count, values=["3", "4", "5"], state="readonly", width=4)
+        near_box.pack(side="left", padx=(8, 0))
+        near_box.bind("<<ComboboxSelected>>", lambda _e: self._save_config())
         ttk.Checkbutton(showf, text="Показывать фильтр «График» в поиске", variable=self.sched_filter_on,
                         command=self._toggle_sched).grid(row=31, column=0, sticky="w", pady=3)
         ttk.Checkbutton(showf, text="Показывать фильтр «Метро» в поиске", variable=self.metro_filter_on,
@@ -7946,6 +7994,35 @@ class App:
             return None
         return (_geo_key(norm(city), norm(addr)), addr, city)
 
+    def _nearby_text(self, k):
+        """Пять ближайших других адресов этого раздела, по прямой."""
+        me = self._district_of(k) or {}
+        if me.get("lat") is None:
+            return "нет координат этого адреса"
+        sheets = set(MODES.get(self._mode(), {}).get("vacancies", []))
+        own, near = norm(k.get("адрес", "")), {}
+        for rec in self.records:
+            if (rec["book"], rec["gid"]) not in sheets:
+                continue
+            other = _ev_entry(rec)[1]
+            addr = norm(other.get("адрес", ""))
+            if not addr or addr == own or addr in near:
+                continue
+            g = self._district_of(other) or {}
+            if g.get("lat") is None:
+                continue
+            km = math.hypot(g["lat"] - me["lat"], (g["lon"] - me["lon"]) * math.cos(math.radians(me["lat"]))) * 111.2
+            near[addr] = (km, other.get("тк", ""), other.get("адрес", ""))
+        lines = [f"{km:.1f} км — ТК {tk}, {a}" for km, tk, a in sorted(near.values())[:int(self.near_count.get() or 5)]]
+        return "\n".join(lines) or "других адресов с координатами нет"
+
+    def _toggle_near(self):
+        global NEED_COORDS
+        NEED_COORDS = self.show_near.get()
+        self._save_config()
+        if NEED_COORDS:
+            self._geo_bulk_start()                 # доискиваем координаты в фоне
+
     def _district_of(self, k):
         it = self._geo_item(k)
         return _DISTRICTS.get(it[0]) if it else None
@@ -8111,6 +8188,9 @@ class App:
             with self._geo_lock:
                 self._geo_pending.discard(key)
             fails = 0
+            old = _DISTRICTS.get(key) or {}
+            res.update({f: old[f] for f in ("d", "s", "np") if old.get(f) and not res.get(f)})   # найденное раньше не теряем
+            res["cv"] = 1                                      # координаты уже искали
             _DISTRICTS[key] = res
             apply_manual_districts([(key, addr, city)])   # ручной район важнее карт
             done_n += 1
@@ -9551,7 +9631,7 @@ class App:
             return ""
         return "\n".join(lines) + (f"\n[в таблице ЧТС: {lvl}]" if items else "")
 
-    _OPT_KEYS = {"обязан", "предупр", "дивизион", "район", "услуга", "тип_тк", "юрлицо", "чтс", "колво", "ур_комм", "возраст",
+    _OPT_KEYS = {"рядом", "обязан", "предупр", "дивизион", "район", "услуга", "тип_тк", "юрлицо", "чтс", "колво", "ур_комм", "возраст",
                 "доход", "новое", "выплаты", "нп", "метро", "объявл"}
 
     def _reshow_key_rows(self):
@@ -9637,6 +9717,8 @@ class App:
                     val = f"{val}   ● ОКЕЙ"
             if key == "график" and self._key and self.current_vac is not None:
                 val = self._with_break(val)
+            if key == "рядом":
+                val = self._nearby_text(self._key) if self._key and self.show_near.get() else ""
             if key == "обязан":
                 table = {"Оффлайн": DUTIES, "Онлайн": DUTIES_ONLINE}.get(self._mode())
                 val = duties(self._key.get("должность", ""), table) if self._key and table else ""
@@ -9644,7 +9726,7 @@ class App:
                 bad = not cooper and bool(self._key and self._key.get("др_город"))
                 lbl.config(foreground="#ff4d4d" if bad else "")
                 self.key_titles[key].config(foreground="#ff4d4d" if bad else "")
-            val = val if key == "обязан" else tidy_text(val)
+            val = val if key in ("обязан", "рядом") else tidy_text(val)
             lbl.config(text=val if val else "—")
             # пустые необязательные строки прячем — остальное поднимается выше и влезает в окно
             if key in self._OPT_KEYS and not val and (self._key or key == "предупр"):
