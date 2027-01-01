@@ -413,7 +413,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2027.01.01.0325"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2027.01.01.1315"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -1895,10 +1895,19 @@ def read_update_source(src, timeout=8):
             return None, None, "источник не задан"
         if re.match(r"https?://", src, re.I):
             def get(u):
-                req = urllib.request.Request(u, headers={"User-Agent": "TochnoVSrok-updater"})
+                req = urllib.request.Request(u, headers={"User-Agent": "TochnoVSrok-updater",
+                                                         "Accept": "application/vnd.github.raw+json"})
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     return r.read()
-            data, sig = get(src), get(src + ".sig")
+            # прямая ссылка GitHub отдаёт старый файл ещё ~5 минут после публикации, API — свежий
+            m = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/([^?]+)$", src)
+            fresh = f"https://api.github.com/repos/{m[1]}/{m[2]}/contents/{m[4]}" if m else ""
+            try:
+                if not fresh:
+                    raise OSError
+                data, sig = get(f"{fresh}?ref={m[3]}"), get(f"{fresh}.sig?ref={m[3]}")
+            except OSError:                              # не GitHub или исчерпан лимит запросов
+                data, sig = get(src), get(src + ".sig")
         elif src.lower().endswith(".zip"):               # TVS_update.zip: файл программы и подпись в одном архиве
             import zipfile
             with zipfile.ZipFile(src) as z:
@@ -1940,6 +1949,7 @@ def update_extension():
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "wb") as f:
                     f.write(z.read(name))
+        share_districts()                     # свои районы не должны пропасть после обновления
         log("Расширение обновлено: " + dest)
     except Exception:
         log("Не удалось обновить расширение", exc=True)
@@ -2590,6 +2600,27 @@ def load_districts():
     return {}
 
 
+def share_districts():
+    """Передаёт найденные районы расширению рядом с программой (папка TVS_расширение)."""
+    folder = os.path.join(BASE, "TVS_расширение")
+    if not os.path.isdir(folder):
+        return
+    path = os.path.join(folder, "sheets_search_districts.json")
+    try:
+        merged = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                merged = json.load(f)
+        for key, res in list(_DISTRICTS.items()):       # пустым ответом найденное не затираем
+            if res.get("d") or res.get("s") or res.get("lat") is not None or key not in merged:
+                merged[key] = res
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(merged, f, ensure_ascii=False)
+        os.replace(path + ".tmp", path)
+    except Exception:
+        log("Не удалось передать районы расширению", exc=True)
+
+
 def save_districts():
     try:
         tmp = DISTRICT_FILE + ".tmp"
@@ -2598,6 +2629,7 @@ def save_districts():
         os.replace(tmp, DISTRICT_FILE)
     except Exception:
         log("Не удалось сохранить кэш районов", exc=True)
+    share_districts()
 
 
 def _clean_geo_address(address, city):
@@ -3125,6 +3157,12 @@ MANUAL_TEMPLATE = """# Ручные районы. Одна строка = одн
 _MANUAL_CACHE = [None, []]
 # районы, которых не находят карты; districts_manual.txt важнее этого списка
 BUILTIN_DISTRICTS = [
+    ('Санкт-Петербург', 'Уральская ул., 4', 'Василеостровский район'),
+    ('Санкт-Петербург', 'Морская наб., 15', 'Василеостровский район'),
+    ('Санкт-Петербург', 'Большой Сампсониевский проспект, 66', 'Выборгский район'),
+    ('Санкт-Петербург', 'Лыжный пер., 1', 'Приморский район'),
+    ('Ленинградская область', 'поселок Ленинское', 'Выборгский район'),
+    ('Самара', 'проезд 4-й, дом 66', 'Октябрьский район'),
     ('Санкт-Петербург', 'Колпино', 'Колпинский район'),
     ('Санкт-Петербург', 'Шушары', 'Пушкинский район'),
     ('Санкт-Петербург', 'Парголово', 'Выборгский район'),
