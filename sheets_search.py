@@ -413,7 +413,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2027.01.01.1315"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2027.01.01.1328"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2393,10 +2393,50 @@ COMMON_PROXY_PORTS = (12334, 7897, 7890, 7891, 10809, 10808, 1080, 2080, 20171, 
 PROBE_HOSTS = ("sheets.googleapis.com", "oauth2.googleapis.com", "www.google.com")
 
 
+def setup_warp():
+    """Переводит установленный Cloudflare WARP в режим прокси. -> (получилось, что сообщить)."""
+    import shutil
+    import subprocess
+    exe = shutil.which("warp-cli") or os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                                                   "Cloudflare", "Cloudflare WARP", "warp-cli.exe")
+    if not os.path.exists(exe):
+        return False, "Cloudflare WARP не установлен. Установите его и нажмите кнопку ещё раз."
+
+    def run(*args):
+        return subprocess.run([exe, "--accept-tos", *args], capture_output=True, text=True, errors="replace",
+                              timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        run("registration", "new")               # уже зарегистрирован — команда просто откажет
+        for args in (("mode", "proxy"), ("proxy", "port", "40000"), ("connect",)):
+            r = run(*args)
+            if r.returncode:
+                return False, f"WARP не принял команду «{' '.join(args)}»: {(r.stderr or r.stdout).strip()[:150]}"
+    except Exception as e:
+        log("Настройка WARP не удалась", exc=True)
+        return False, f"Не удалось настроить WARP: {type(e).__name__}"
+    return True, "WARP настроен. Нажмите «Проверить»."
+
+
+class PopupMenu(tk.Menu):
+    """Меню правой кнопки, в конце которого всегда есть «Сообщить об ошибке»."""
+    report = None
+
+    def tk_popup(self, x, y, entry=""):
+        last = self.index("end")
+        if PopupMenu.report and (last is None or self.type(last) != "command"
+                                 or self.entrycget(last, "label") != "Сообщить об ошибке"):
+            if last is not None:
+                self.add_separator()
+            self.add_command(label="Сообщить об ошибке", command=PopupMenu.report)
+        super().tk_popup(x, y, entry)
+
+
 def effective_proxy(mode, url):
     # mode: auto — системный прокси Windows (если включён), manual — свой, off — без прокси
     if mode == "off":
         return ""
+    if mode == "warp":               # WARP в режиме прокси: через него идёт только эта программа
+        return "http://127.0.0.1:40000"
     if mode == "manual":
         u = (url or "").strip()
         if u and "://" not in u:
@@ -4630,13 +4670,20 @@ class App:
         self.entry.bind("<Return>", lambda e: (setattr(self, "_avito_failed", ""),
                                                self.search_vacancies()))
         self.entry.bind("<<Paste>>", self._paste_search)
-        em = tk.Menu(root, tearoff=0)
+        em = PopupMenu(root, tearoff=0)
         for lbl_, ev_ in (("Вырезать", "<<Cut>>"), ("Копировать", "<<Copy>>"),
                           ("Вставить", "<<Paste>>"), ("Выделить всё", "<<SelectAll>>")):
             em.add_command(label=lbl_, command=lambda ev=ev_: (self.entry.focus_set(),
                                                                self.entry.event_generate(ev)))
         self.entry.bind("<Button-3>", lambda e: em.tk_popup(e.x_root, e.y_root))
         root.bind_all("<Control-KeyPress>", self._on_ctrl_key)
+        PopupMenu.report = self.report_error
+        report_menu = PopupMenu(root, tearoff=0)
+
+        def report_popup(e):                     # там, где своего меню нет
+            if isinstance(e.widget, tk.Misc) and not e.widget.bind("<Button-3>"):
+                report_menu.tk_popup(e.x_root, e.y_root)
+        root.bind_all("<Button-3>", report_popup)
         self.entry.focus_set()
 
         # ----- плашка состояния базы (тонкая) -----
@@ -4879,7 +4926,7 @@ class App:
         self._hide_warn()
         self.key_scroll.canvas.bind("<Configure>", calm(self.root, lambda e: self._rewrap_keys(e.width)), add="+")
         # правый клик по адресу (в карточке, в списке или на кнопке «Адрес») — открыть на карте, ничего лишнего на экране
-        self._addr_menu = tk.Menu(self.root, tearoff=0)
+        self._addr_menu = PopupMenu(self.root, tearoff=0)
         self._addr_menu.add_command(label="Открыть в 2ГИС", command=lambda: self.open_address_map("2gis"))
         self._addr_menu.add_command(label="Открыть в Яндекс.Картах", command=lambda: self.open_address_map("yandex"))
         self._addr_menu.add_separator()
@@ -4976,7 +5023,7 @@ class App:
                 self.near_count.set(str(cfg.get("near_count", "5")))
                 global NEED_COORDS
                 NEED_COORDS = self.show_near.get()
-                if cfg.get("net_mode") in ("auto", "manual", "off"):
+                if cfg.get("net_mode") in ("auto", "manual", "off", "warp"):
                     self.net_mode.set(cfg["net_mode"])
                 if cfg.get("net_url"):
                     self.net_url.set(cfg["net_url"])
@@ -6095,7 +6142,7 @@ class App:
         self.leads_in.bind("<<Paste>>", lambda e: self.root.after(60, self._leads_add_from_input))
         self.leads_in.bind("<Return>", lambda e: (self._leads_add_from_input(), "break")[1])
         self.leads_in.bind("<Shift-Return>", lambda e: None)
-        pm = tk.Menu(self.root, tearoff=0)
+        pm = PopupMenu(self.root, tearoff=0)
         pm.add_command(label="Вставить", command=lambda: (self.leads_in.focus_set(),
                                                           self.leads_in.event_generate("<<Paste>>")))
         self.leads_in.bind("<Button-3>", lambda e: pm.tk_popup(e.x_root, e.y_root))
@@ -6132,7 +6179,7 @@ class App:
         self.leads_tree.bind("<Double-1>", lambda e: self._leads_open())
         self.leads_tree.bind("<Delete>", lambda e: self._leads_delete())
         self.leads_tree.bind("<Control-z>", lambda e: self._leads_undo())
-        menu = tk.Menu(self.root, tearoff=0)
+        menu = PopupMenu(self.root, tearoff=0)
         for lbl_, cmd_ in (("Открыть ссылку", self._leads_open), ("Копировать ссылки", self._leads_copy_links),
                            ("Заметка…", self._leads_edit_note)):
             menu.add_command(label=lbl_, command=cmd_)
@@ -6199,7 +6246,7 @@ class App:
         return [x for x in its if x.get("project") == f]
 
     def _leads_project_menu(self, widget):
-        m = tk.Menu(self.root, tearoff=0)
+        m = PopupMenu(self.root, tearoff=0)
         for pn in LEAD_PROJECTS:
             m.add_command(label=pn, command=lambda pn=pn: self._leads_set_project(pn))
         m.add_separator()
@@ -7020,7 +7067,7 @@ class App:
         t = self.t
         w = self._net_win = tk.Toplevel(self.root)
         w.title("Сеть — подключение к Google")
-        w.geometry("660x720+90+30")
+        w.geometry("560x600+90+30")
         w.configure(bg=t["bg"])
         # панель кнопок закрепляем внизу окна ПЕРВОЙ — тогда она не обрезается при любом
         # масштабе экрана и размере шрифта
@@ -7030,10 +7077,6 @@ class App:
         body.pack(side="top", fill="both", expand=True)
         ttk.Label(body, text="Подключение к Google Таблицам",
                   style="Section.TLabel").pack(anchor="w")
-        ttk.Label(body, wraplength=590, justify="left", style="Muted.TLabel",
-                  text="Если база грузится очень долго или не грузится — пустите программу "
-                       "через прокси (например, Clash Verge — он должен быть запущен).").pack(
-            anchor="w", pady=(4, 12))
         mode = tk.StringVar(value=self.net_mode.get())
         url = tk.StringVar(value=self.net_url.get())
         ttk.Radiobutton(body, text="Автоматически (системный прокси Windows, если он включён)",
@@ -7044,41 +7087,37 @@ class App:
         ttk.Entry(row, textvariable=url, width=32).pack(side="left", padx=8)
         ttk.Radiobutton(body, text="Без прокси (напрямую)", value="off",
                         variable=mode).pack(anchor="w", pady=2)
-        ttk.Label(body, wraplength=590, justify="left", style="Muted.TLabel",
-                  text="Для Clash Verge адрес такой: http://127.0.0.1:ПОРТ. Порт смотрите в "
-                       "Clash Verge → Настройки → «Настройка порта» (у вас 12334). "
-                       "Или нажмите «Найти прокси» — программа найдёт его сама.").pack(
-            anchor="w", pady=(8, 4))
-        ttk.Label(body, wraplength=590, justify="left", style="Muted.TLabel",
-                  text="Чтобы в туннель (Clash Verge / КИБЕРПОРТАЛ) шла только эта программа, а "
-                       "браузер и CRM — напрямую: в клиенте добавьте TochnoVSrok.exe в белый "
-                       "список приложений (или правило PROCESS-NAME). Тогда здесь выберите "
-                       "«Без прокси (напрямую)».").pack(anchor="w", pady=(0, 10))
+        ttk.Radiobutton(body, text="Через WARP (только эта программа)", value="warp",
+                        variable=mode).pack(anchor="w", pady=2)
 
+        def do_warp():
+            mode.set("warp")
+            show("Настраиваю WARP…")
+
+            def work():
+                ok, msg = setup_warp()
+                post(lambda: show(("✓ " if ok else "✗ ") + msg, ok))
+            threading.Thread(target=work, daemon=True).start()
+
+        ttk.Button(body, text="Настроить WARP", command=do_warp).pack(anchor="w", pady=(4, 0))
+
+        # редкие настройки спрятаны, чтобы не мешать
+        extra = ttk.Frame(body)
         ip_var = tk.StringVar(value=self.net_ip.get())
-        ttk.Label(body, text="Свой IP-адрес для sheets.googleapis.com (вместо файла hosts):",
-                  style="Section.TLabel").pack(anchor="w", pady=(4, 2))
-        ip_row = ttk.Frame(body)
-        ip_row.pack(fill="x")
-        ttk.Entry(ip_row, textvariable=ip_var, width=26).pack(side="left")
-        ttk.Label(ip_row, style="Muted.TLabel", wraplength=380, justify="left",
-                  text="  например 142.250.74.10 или 1.2.3.4:443. Пусто — обычный DNS."
-                  ).pack(side="left")
-        ttk.Label(body, wraplength=590, justify="left", style="Muted.TLabel",
-                  text="Программа сама подключится к этому адресу, а имя сайта для проверки "
-                       "сертификата останется настоящим. Работает, если по адресу отвечает "
-                       "именно Google (его IP) или ваш сервер с настоящим сертификатом Google "
-                       "(например, прозрачный TCP-проброс). Обычный прокси с другим сертификатом "
-                       "не подойдёт.").pack(anchor="w", pady=(2, 0))
-
+        ttk.Label(extra, text="Свой IP-адрес для sheets.googleapis.com:").pack(anchor="w", pady=(4, 2))
+        ttk.Entry(extra, textvariable=ip_var, width=26).pack(anchor="w")
         px_var = tk.StringVar(value=self.avito_px.get())
-        ttk.Label(body, text="Прокси для Авито (через пробел, по очереди при блокировке):",
-                  style="Section.TLabel").pack(anchor="w", pady=(10, 2))
-        ttk.Entry(body, textvariable=px_var).pack(fill="x")
-        ttk.Label(body, wraplength=590, justify="left", style="Muted.TLabel",
-                  text="Формат: http://логин:пароль@ip:порт или ip:порт. Используются только для "
-                       "чтения ссылок Авито, и только если напрямую Авито не отдал страницу. "
-                       "Нужны ваши собственные рабочие HTTP-прокси.").pack(anchor="w", pady=(2, 0))
+        ttk.Label(extra, text="Прокси для Авито:").pack(anchor="w", pady=(8, 2))
+        ttk.Entry(extra, textvariable=px_var).pack(fill="x")
+
+        def toggle_extra():
+            if extra.winfo_ismapped():
+                extra.pack_forget()
+            else:
+                extra.pack(fill="x", after=more)
+
+        more = ttk.Button(body, text="Дополнительно ▾", command=toggle_extra)
+        more.pack(anchor="w", pady=(8, 0))
 
         result = ttk.Label(body, text="", wraplength=590, justify="left", padding=10,
                            style="BannerMuted.TLabel")
@@ -8061,6 +8100,31 @@ class App:
         if NEED_COORDS:
             self._geo_bulk_start()                 # доискиваем координаты в фоне
 
+    def report_error(self):
+        """Собирает отчёт: копирует в буфер и сохраняет рядом с программой."""
+        lines = [f"Отчёт об ошибке «Точно в срок» · программа {APP_VERSION}",
+                 f"{time.strftime('%d.%m.%Y %H:%M')} · раздел {self._mode()} · таблицы {CURRENT_YEAR}"]
+        k = self._key or {}
+        if k:
+            lines.append("Вакансия: " + " | ".join(str(k.get(f) or "") for f in ("тк", "адрес", "должность", "график")))
+        try:
+            with open(LOG_FILE, encoding="utf-8", errors="replace") as f:
+                lines += ["", "Журнал (последние строки):"] + f.read().splitlines()[-60:]
+        except OSError:
+            lines.append("Журнал не прочитался")
+        text = "\n".join(lines)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        try:
+            folder = os.path.join(BASE, "Отчёты об ошибках")
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, time.strftime("%Y-%m-%d_%H-%M-%S.txt")), "w", encoding="utf-8-sig") as f:
+                f.write(text)
+        except OSError:
+            log("Отчёт не сохранился в файл", exc=True)
+        messagebox.showinfo("Отчёт готов", "Отчёт скопирован. Вставьте его (Ctrl+V) в сообщение разработчику "
+                                           "и напишите, что пошло не так.", parent=self.root)
+
     def _district_of(self, k):
         it = self._geo_item(k)
         return _DISTRICTS.get(it[0]) if it else None
@@ -8497,7 +8561,7 @@ class App:
             cell = vals[int(col.lstrip("#")) - 1]
         except (ValueError, IndexError):
             cell = ""
-        m = tk.Menu(self.root, tearoff=0)
+        m = PopupMenu(self.root, tearoff=0)
         if tree is self.tree_vac:
             if col in self.VAC_COLS:
                 self._vac_col = col
