@@ -413,7 +413,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2027.01.01.1328"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2027.01.02.1403"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -1887,7 +1887,7 @@ def find_update_source(budget=4.0):
     return ""
 
 
-def read_update_source(src, timeout=8):
+def read_update_source(src, timeout=8, fresh=False):
     """Папка (или путь к sheets_search.py) либо ссылка http(s) на файл. -> (байты файла, байты подписи, ошибка)."""
     try:
         src = (src or "").strip().strip('"')
@@ -1901,11 +1901,11 @@ def read_update_source(src, timeout=8):
                     return r.read()
             # прямая ссылка GitHub отдаёт старый файл ещё ~5 минут после публикации, API — свежий
             m = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/([^?]+)$", src)
-            fresh = f"https://api.github.com/repos/{m[1]}/{m[2]}/contents/{m[4]}" if m else ""
+            api = f"https://api.github.com/repos/{m[1]}/{m[2]}/contents/{m[4]}" if m and fresh else ""
             try:
-                if not fresh:
+                if not api:
                     raise OSError
-                data, sig = get(f"{fresh}?ref={m[3]}"), get(f"{fresh}.sig?ref={m[3]}")
+                data, sig = get(f"{api}?ref={m[3]}"), get(f"{api}.sig?ref={m[3]}")
             except OSError:                              # не GitHub или исчерпан лимит запросов
                 data, sig = get(src), get(src + ".sig")
         elif src.lower().endswith(".zip"):               # TVS_update.zip: файл программы и подпись в одном архиве
@@ -1929,7 +1929,18 @@ def update_extension():
     import zipfile
     if not re.match(r"https?://", UPDATE_URL or "", re.I):
         return
-    data, sig, err = read_update_source(UPDATE_URL.rsplit("/", 1)[0] + "/extension.zip", timeout=30)
+    url = UPDATE_URL.rsplit("/", 1)[0] + "/extension.zip"
+    seen = os.path.join(BASE, "extension_update.sig")
+    try:                                    # сначала маленькая подпись: не изменилась — архив не качаем
+        with urllib.request.urlopen(url + ".sig", timeout=15) as r:
+            new_sig = r.read()
+        if os.path.isdir(os.path.join(BASE, "TVS_расширение")) and os.path.exists(seen):
+            with open(seen, "rb") as f:
+                if f.read() == new_sig:
+                    return
+    except OSError:
+        return
+    data, sig, err = read_update_source(url, timeout=30)
     if err or not verify_signature(data, sig, load_update_pubkey()):
         log(f"Расширение не обновлено: {err or 'неверная подпись'}")
         return
@@ -1940,6 +1951,8 @@ def update_extension():
             if os.path.exists(mark):
                 with open(mark, "rb") as f:
                     if f.read() == z.read("version.txt"):
+                        with open(seen, "wb") as out:
+                            out.write(new_sig)
                         return
             names = sorted(z.namelist(), key=lambda n: n == "version.txt")     # метку версии пишем последней
             for name in names:
@@ -1949,7 +1962,9 @@ def update_extension():
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "wb") as f:
                     f.write(z.read(name))
-        share_districts()                     # свои районы не должны пропасть после обновления
+        with open(seen, "wb") as f:
+            f.write(new_sig)
+        _share_districts_now()                # свои районы не должны пропасть после обновления
         log("Расширение обновлено: " + dest)
     except Exception:
         log("Не удалось обновить расширение", exc=True)
@@ -2640,7 +2655,19 @@ def load_districts():
     return {}
 
 
+_SHARE_TIMER = None
+
+
 def share_districts():
+    """Передача районов расширению — не чаще раза в минуту и в фоне, чтобы окно не подвисало."""
+    global _SHARE_TIMER
+    if _SHARE_TIMER is None or not _SHARE_TIMER.is_alive():
+        _SHARE_TIMER = threading.Timer(60, _share_districts_now)
+        _SHARE_TIMER.daemon = True
+        _SHARE_TIMER.start()
+
+
+def _share_districts_now():
     """Передаёт найденные районы расширению рядом с программой (папка TVS_расширение)."""
     folder = os.path.join(BASE, "TVS_расширение")
     if not os.path.isdir(folder):
@@ -5747,7 +5774,7 @@ class App:
             if not src:
                 res = ("err", f"папка «{UPDATE_FOLDER_NAME}» не найдена — укажите путь в настройках")
             else:
-                data, sig, err = read_gsheet_source(src) if is_gsheet_source(src) else read_update_source(src)
+                data, sig, err = read_gsheet_source(src) if is_gsheet_source(src) else read_update_source(src, fresh=manual)
                 if data is None and allow_unsigned and picked and picked.lower().endswith(".py"):
                     try:                          # голый .py без подписи (подпись не проверяется — вы подтвердили)
                         with open(picked, "rb") as f_:
@@ -7722,6 +7749,11 @@ class App:
                 t_auth = time.monotonic()
                 want, self._want_login = getattr(self, "_want_login", False), False
                 self.service = get_service(interactive=want)
+                scopes = getattr(_CREDS, "scopes", None) or []
+                if not any("email" in str(x) for x in scopes):     # старый вход: почты в настройках не будет
+                    self.root.after(0, self._ask_login)
+                else:
+                    self.root.after(0, self._close_login_prompt)
                 log(f"Авторизация и создание клиента: {time.monotonic() - t_auth:.1f} с")
                 socket.setdefaulttimeout(180)
                 log("Google-сервис создан (авторизация ок)")
@@ -7752,6 +7784,7 @@ class App:
             msg = str(e)
             log(msg)
             self.set_status(msg)
+            self.root.after(0, self._ask_login)
             self.root.after(0, lambda: self._finish_load(msg))
             return
         except Exception as e:
@@ -7942,7 +7975,10 @@ class App:
                 log("Загрузка идёт дольше 25 с — запускаю диагностику сети")
                 threading.Thread(target=network_diagnostics, daemon=True).start()
             if self.update_auto.get() and time.monotonic() >= self._upd_due:
-                self._upd_due = time.monotonic() + 1800
+                self._upd_due = time.monotonic() + 300
+                bar = getattr(self, "_upd_bar", None)
+                if self._update_ready and not (bar and bar.winfo_exists()):
+                    self._ask_restart()             # плашку закрыли — напоминаем снова
                 self.check_update()
                 threading.Thread(target=update_extension, daemon=True).start()
             if time.monotonic() >= getattr(self, "_marks_due", 0):
@@ -8124,6 +8160,34 @@ class App:
             log("Отчёт не сохранился в файл", exc=True)
         messagebox.showinfo("Отчёт готов", "Отчёт скопирован. Вставьте его (Ctrl+V) в сообщение разработчику "
                                            "и напишите, что пошло не так.", parent=self.root)
+
+    def _close_login_prompt(self):
+        box = getattr(self, "_login_box", None)
+        if box is not None and box.winfo_exists():
+            box.destroy()
+
+    def _ask_login(self):
+        """Просьба войти в Google — один раз за запуск; окно Google открывает только кнопка."""
+        if getattr(self, "_login_asked", False):
+            return
+        self._login_asked = True
+        box = self._login_box = ttk.Frame(self.root, padding=18, relief="solid", borderwidth=2)
+        box.place(relx=0.5, rely=0.42, anchor="center", relwidth=0.86)
+        ttk.Label(box, text="Войдите в аккаунт Google", font="AppKeyBold").pack()
+        ttk.Label(box, text="Без входа вакансии не обновляются, а в настройках не видно почту.",
+                  wraplength=360, justify="center").pack(pady=(6, 12))
+
+        def enter():
+            if self._loading:                    # дождаться конца загрузки и нажать ещё раз
+                return
+            self._close_login_prompt()
+            _drop_token()
+            self.service = None
+            self._want_login = True
+            self.reload()
+
+        ttk.Button(box, text="Войти в Google", command=enter).pack(side="left", expand=True, fill="x", padx=(0, 4))
+        ttk.Button(box, text="Позже", command=box.destroy).pack(side="left", expand=True, fill="x", padx=(4, 0))
 
     def _district_of(self, k):
         it = self._geo_item(k)
