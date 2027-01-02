@@ -413,7 +413,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2027.01.02.1432"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2027.01.02.1437"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -6869,7 +6869,7 @@ class App:
         showf.grid(row=0, column=0, sticky="ew")
         ttk.Checkbutton(showf, text="Только актуальные вакансии", variable=self.only_active,
                         command=self.on_filter_change).grid(row=0, column=0, sticky="w", pady=3)
-        ttk.Checkbutton(showf, text="Показывать неактуальные серым (внизу списка)",
+        ttk.Checkbutton(showf, text="Показывать неактуальные красным (внизу списка)",
                         variable=self.show_inactive, command=self.on_filter_change).grid(
             row=1, column=0, sticky="w", pady=3)
         ttk.Label(showf, text="Работает вместе с «Только актуальные». Цвет настраивается во вкладке «Внешний вид».",
@@ -7323,7 +7323,7 @@ class App:
 
     def _inactive_base(self):
         c = (self.inactive_color.get() or "").strip()
-        return c if re.match(r"^#[0-9a-fA-F]{6}$", c) else ""
+        return c if re.match(r"^#[0-9a-fA-F]{6}$", c) else "#e05252"      # по умолчанию красный
 
     def _apply_inactive_style(self):
         """Неактуальные вакансии: серый текст в списке. Цвет — свой (Настройки → Внешний вид) или серый по теме."""
@@ -7384,17 +7384,16 @@ class App:
                     err.configure(text="")
                 except Exception:
                     pass
-            palette = ["#4f5565", "#6b7280", "#8a91a4", "#9ca3af", "#b0b6c3", "#c9cdd6", "#7c6f64", "#8b7355",
-                       "#a67c52", "#7a8b6f", "#6f8f8f", "#6f7fa0", "#8f7fa8", "#a67f8f", "#b05a5a", "#c08a3e"]
+            palette = ["#e05252", "#ff4d4d", "#c62828", "#8e2430", "#ff7b7b", "#ff6f91", "#e91e63", "#c026d3", "#ff7ad9", "#9c27b0", "#7e57c2", "#a78bfa", "#5c6bc0", "#3b82f6", "#1e88e5", "#29b6f6", "#00bcd4", "#14b8a6", "#00897b", "#22c55e", "#4ade80", "#8bc34a", "#c0ca33", "#facc15", "#ffb300", "#ff9800", "#f4711f", "#c08a3e", "#a67c52", "#8d6e63", "#7c6f64", "#b05a5a", "#ffffff", "#c9cdd6", "#b0b6c3", "#9ca3af", "#8a91a4", "#6b7280", "#4f5565", "#222222"]
             for i, c in enumerate(palette):
                 tk.Button(body, bg=c, activebackground=c, width=4, height=1, relief="flat", bd=0,
-                          command=lambda c=c: show(c)).grid(row=1 + i // 8, column=i % 8, padx=2, pady=2)
+                          command=lambda c=c: show(c)).grid(row=10 + i // 8, column=i % 8, padx=2, pady=2)
             row = ttk.Frame(body)
-            row.grid(row=3, column=0, columnspan=8, sticky="ew", pady=(10, 0))
+            row.grid(row=20, column=0, columnspan=8, sticky="ew", pady=(10, 0))
             ttk.Label(row, text="Свой цвет (#rrggbb):").pack(side="left")
             ent = ttk.Entry(row, textvariable=var, width=10)
             ent.pack(side="left", padx=(8, 0))
-            err.grid(row=4, column=0, columnspan=8, sticky="w", pady=(4, 0))
+            err.grid(row=21, column=0, columnspan=8, sticky="w", pady=(4, 0))
 
             def apply_typed(_e=None):
                 c = var.get().strip()
@@ -7413,7 +7412,7 @@ class App:
                     dlg.destroy()
             ent.bind("<Return>", lambda e: ok())
             btns = ttk.Frame(body)
-            btns.grid(row=5, column=0, columnspan=8, sticky="e", pady=(12, 0))
+            btns.grid(row=22, column=0, columnspan=8, sticky="e", pady=(12, 0))
             ttk.Button(btns, text="Отмена", command=dlg.destroy).pack(side="right")
             ttk.Button(btns, text="Готово", style="Accent.TButton", command=ok).pack(side="right", padx=(0, 8))
             dlg.bind("<Escape>", lambda e: dlg.destroy())
