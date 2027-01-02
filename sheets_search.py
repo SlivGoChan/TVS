@@ -413,7 +413,7 @@ DOM_REGION_TO_CITY = {
 MAX_RESULTS = 300
 # Название программы (заголовок окна и шапка)
 APP_NAME = "Точно в срок"
-APP_VERSION = "2027.01.02.1403"      # publish.py ставит новую версию при каждой публикации
+APP_VERSION = "2027.01.02.1432"      # publish.py ставит новую версию при каждой публикации
 UPDATE_SHEET = ""      # ID таблицы с обновлениями: publish.py подставляет сам из publish_target.txt
 UPDATE_URL = "https://raw.githubusercontent.com/SlivGoChan/TVS/main/sheets_search.py"        # ссылка на обновления (GitHub): publish.py подставляет сам из publish_target.txt
 UPDATE_PUBKEY = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAqFCQO043OKunSKsI2n4Z3NzmvCDec9GVXIKqs/ZUnJvNZk3PU6Gc\nUlOSY21aUOqigLZjSUBZwWXOV+MOA54FjvcwAAyl4Bkh9bUYf4vhY9so5utG1UaU\nsHl0J0UjnIl5XZFmoHjd2Vo4oBZL/MAW/qC83f/sJDJ8ks+/jZqbVyIfdJAcqp/F\nJqJjYcSjejUDlEMAdMll+CCcUhg9yaoSC01xwiBClgRf5XL2i/f/Wsbkx/y53X3b\nD38o1OTkIDZQZPkzVCVWxIptaDG/2aRYOTcdwaBncttaLuKUbE6jWsbbCz17UKCe\nMoPlHqXDuuPgQKg0iF+dMN+0CuQnjEeiKQIDAQAB\n-----END RSA PUBLIC KEY-----"     # открытый ключ проверки подписи: publish.py подставляет сам (без пересборки exe)
@@ -2171,7 +2171,11 @@ def estimate_income(inc, graph, A):
         return ""
     shifts, hrs, d_s, d_h = parse_schedule(graph, A["shifts"], A["hours"])
     cut = 0
-    if hrs > 4:                              # перерыв не оплачивается
+    # «по 11 часов с 08-20»: перерыв в этих часах уже вычтен
+    said = re.search(r"по\s*(\d{1,2})\s*час", graph or "")
+    span = re.search(r"(?<![\d./])(\d{1,2})(?:[:.]\d\d)?\s*(?:-|–|—|до)\s*(\d{1,2})", graph or "")
+    net = bool(said and span and (int(span[2]) - int(span[1])) % 24 == int(said[1]) + 1)
+    if hrs > 4 and not net:                  # перерыв не оплачивается
         hrs -= A.get("break", 0)
         cut = A.get("break", 0)
     H = shifts * hrs
@@ -2430,6 +2434,43 @@ def setup_warp():
         log("Настройка WARP не удалась", exc=True)
         return False, f"Не удалось настроить WARP: {type(e).__name__}"
     return True, "WARP настроен. Нажмите «Проверить»."
+
+
+def serve_extension(install):
+    """Кнопка «Установить» в расширении обновляет и программу: слушаем только этот компьютер."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            origin = self.headers.get("Origin", "")
+            ok = self.path == "/update" and origin.startswith("chrome-extension://")   # сайтам нельзя
+            self.send_response(200 if ok else 403)
+            if ok:
+                self.send_header("Access-Control-Allow-Origin", origin)
+            self.end_headers()
+            if ok:
+                install()
+
+        def log_message(self, *args):
+            pass
+
+    try:
+        server = HTTPServer(("127.0.0.1", 47615), Handler)
+    except OSError:
+        log("Порт связи с расширением занят: кнопка в расширении обновит только расширение")
+        return
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def mark_install():
+    """Пометка расширению: обновление уже одобрено в программе, перезагрузиться без вопроса."""
+    folder = os.path.join(BASE, "TVS_расширение")
+    try:
+        if os.path.isdir(folder):
+            with open(os.path.join(folder, "install.txt"), "w") as f:
+                f.write(str(int(time.time())))
+    except OSError:
+        log("Не записалась пометка для расширения", exc=True)
 
 
 class PopupMenu(tk.Menu):
@@ -3995,11 +4036,17 @@ def graph_from_comment(graph, comment):
         have = re.findall(rx, graph)
         extra = [x for x in dict.fromkeys(re.findall(rx, comment or "")) if x not in have]
         return f"{graph}; также {', '.join(extra)}" if have and extra else graph
-    bits = []
-    for m in _GRAPH_BITS.finditer(comment or ""):
-        if m.group(0).lower() not in [b.lower() for b in bits]:
-            bits.append(m.group(0))
-    return ", ".join(bits) or graph
+    def bits_of(text):
+        found = {}
+        for m in _GRAPH_BITS.finditer(text):
+            found.setdefault(m.group(0).lower(), m.group(0))
+        return ", ".join(found.values())
+
+    # «1. Бакалея: … 2. СОФ: …» — график отдельно по каждой секции
+    parts = re.split(r"(?:^|\s)\d\.\s+(?=[А-ЯЁ])", comment or "")
+    sections = [f"{head.strip()}: {bits_of(rest)}" for head, sep, rest in (p.partition(":") for p in parts)
+                if sep and len(head) <= 25 and bits_of(rest)]
+    return "; ".join(sections) if len(sections) > 1 else bits_of(comment or "") or graph
 
 
 # Фильтр «График»: ищем в поле графика и в комментарии
@@ -4705,6 +4752,7 @@ class App:
         self.entry.bind("<Button-3>", lambda e: em.tk_popup(e.x_root, e.y_root))
         root.bind_all("<Control-KeyPress>", self._on_ctrl_key)
         PopupMenu.report = self.report_error
+        serve_extension(lambda: self.root.after(0, self._install_from_extension))
         report_menu = PopupMenu(root, tearoff=0)
 
         def report_popup(e):                     # там, где своего меню нет
@@ -5056,7 +5104,6 @@ class App:
                     self.net_url.set(cfg["net_url"])
                 self.net_ip.set(cfg.get("net_ip", "") or "")
                 self.avito_px.set(cfg.get("avito_proxies", "") or "")
-                AVITO_PROXIES[:] = parse_proxy_list(self.avito_px.get())
                 if cfg.get("ui_font") in FONT_CHOICES:
                     self.ui_font.set(cfg["ui_font"])
                 if cfg.get("ui_pad") in PAD_CHOICES:
@@ -5876,6 +5923,7 @@ class App:
 
             def work():
                 update_extension()                       # свежее расширение — до перезапуска
+                mark_install()
                 self.root.after(0, self.restart_app)
             threading.Thread(target=work, daemon=True).start()
 
@@ -6866,7 +6914,7 @@ class App:
         updf.grid(row=0, column=0, sticky="ew")
         ttk.Label(updf, text="Автообновление базы:").grid(row=0, column=0, sticky="w", pady=3)
         ref_labels = {"каждые 5 минут": 5, "каждые 15 минут": 15,
-                      "каждые 30 минут": 30, "только вручную": 0}
+                      "каждые 5 минут": 30, "только вручную": 0}
         cur = next((k for k, v in ref_labels.items() if v == self.refresh_min.get()),
                    "каждые 5 минут")
         rv = tk.StringVar(value=cur)
@@ -6965,7 +7013,7 @@ class App:
         ttk.Label(upd_fr, text=f"Без папок и сети: положите присланный файл TVS_update.zip в папку программы — "
                                f"{APP_DIR}", style="Muted.TLabel", wraplength=700).grid(
             row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(upd_fr, text="Проверять автоматически (при запуске и раз в 30 минут)",
+        ttk.Checkbutton(upd_fr, text="Проверять автоматически (при запуске и раз в 5 минут)",
                         variable=self.update_auto, command=self._save_config).grid(
             row=2, column=0, columnspan=3, sticky="w")
         ttk.Label(upd_fr, textvariable=self.upd_status, style="Muted.TLabel", wraplength=700).grid(
@@ -7133,9 +7181,6 @@ class App:
         ip_var = tk.StringVar(value=self.net_ip.get())
         ttk.Label(extra, text="Свой IP-адрес для sheets.googleapis.com:").pack(anchor="w", pady=(4, 2))
         ttk.Entry(extra, textvariable=ip_var, width=26).pack(anchor="w")
-        px_var = tk.StringVar(value=self.avito_px.get())
-        ttk.Label(extra, text="Прокси для Авито:").pack(anchor="w", pady=(8, 2))
-        ttk.Entry(extra, textvariable=px_var).pack(fill="x")
 
         def toggle_extra():
             if extra.winfo_ismapped():
@@ -7235,8 +7280,6 @@ class App:
             self.net_mode.set(mode.get())
             self.net_url.set(url.get().strip())
             self.net_ip.set(f"{ov[0]}:{ov[1]}" if ov and ov[1] != 443 else (ov[0] if ov else ""))
-            self.avito_px.set(px_var.get().strip())
-            AVITO_PROXIES[:] = parse_proxy_list(self.avito_px.get())
             _AVITO_GOOD["proxy"] = None
             self._apply_host_override()
             self._save_config()
@@ -8160,6 +8203,10 @@ class App:
             log("Отчёт не сохранился в файл", exc=True)
         messagebox.showinfo("Отчёт готов", "Отчёт скопирован. Вставьте его (Ctrl+V) в сообщение разработчику "
                                            "и напишите, что пошло не так.", parent=self.root)
+
+    def _install_from_extension(self):
+        if self._update_ready:                   # есть скачанное обновление программы
+            self.restart_app()
 
     def _close_login_prompt(self):
         box = getattr(self, "_login_box", None)
